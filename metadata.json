@@ -1,0 +1,6 @@
+{
+  "name": "Mosha Studio — 模写・スケッチ特化型スタジオ",
+  "description": "資料の観察と描画操作に集中できる、軽量・高レスポンスな2画面構成の模写・クロッキー・スケッチ特化型PWA Webアプリ。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
