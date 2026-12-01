@@ -219,6 +219,8 @@ const CODE_SYMBOL_FALLBACK: Record<string, string> = {
   BracketRight: ']',
   Backslash: '\\',
   IntlYen: '\\',
+  IntlBackslash: '\\',
+  IntlRo: '_',
   Semicolon: ';',
   Quote: "'",
   Comma: ',',
@@ -230,6 +232,17 @@ const CODE_SYMBOL_FALLBACK: Record<string, string> = {
   NumpadMultiply: '*',
   NumpadDivide: '/',
 };
+
+export function isAltModifierEvent(e: KeyboardEvent): boolean {
+  return e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight';
+}
+
+export function hasAltComboBinding(shortcuts: ShortcutMap): boolean {
+  return SHORTCUT_DEFINITIONS.some((def) => {
+    const binding = shortcuts[def.id];
+    return typeof binding === 'string' && binding.includes('alt+');
+  });
+}
 
 export function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -276,7 +289,7 @@ export function eventToShortcutBinding(e: KeyboardEvent): string | null {
     mainKey = e.key.toLowerCase();
   } else if (/^F([1-9]|1[0-2])$/i.test(e.key)) {
     mainKey = e.key.toLowerCase();
-  } else if (e.key === '+' || e.code === 'NumpadAdd') {
+  } else if ((e.key === '+' && !alt) || e.code === 'NumpadAdd') {
     // JIS（Shift+;）およびUS（Shift+=）の両方で一貫して "+" として扱う
     mainKey = '+';
     shift = false;
@@ -285,12 +298,18 @@ export function eventToShortcutBinding(e: KeyboardEvent): string | null {
   } else if (/^[0-9]$/.test(e.key)) {
     mainKey = e.key;
   } else if (/^Key([A-Z])$/.test(e.code)) {
-    // 日本語IME ON（e.key === 'Process'）やMac Option記号入力時のフォールバック
+    // 日本語IME ON（e.key === 'Process'）やMac Option記号/Dead入力時のフォールバック
     mainKey = e.code.slice(3).toLowerCase();
   } else if (/^Digit([0-9])$/.test(e.code)) {
     mainKey = e.code.slice(5);
   } else if (/^Numpad([0-9])$/.test(e.code)) {
     mainKey = e.code.slice(6);
+  } else if (
+    (e.key === 'Process' || e.key === 'Dead' || alt) &&
+    CODE_SYMBOL_FALLBACK[e.code]
+  ) {
+    // macOSのOption+記号（Deadキーや非ASCII特殊文字変換）およびIME ON時の記号キーを物理キーから復元
+    mainKey = CODE_SYMBOL_FALLBACK[e.code];
   } else if (e.key.length === 1 && !MODIFIER_ONLY_KEYS.has(e.key)) {
     const ch = e.key;
     // Shiftによって記号文字自体が変化する場合（例: JISの "_" や "?" 等）はそのまま保持
@@ -302,8 +321,6 @@ export function eventToShortcutBinding(e: KeyboardEvent): string | null {
     } else if (CODE_SYMBOL_FALLBACK[e.code]) {
       mainKey = CODE_SYMBOL_FALLBACK[e.code];
     }
-  } else if (e.key === 'Process' && CODE_SYMBOL_FALLBACK[e.code]) {
-    mainKey = CODE_SYMBOL_FALLBACK[e.code];
   }
 
   if (!mainKey) return null;
@@ -375,6 +392,10 @@ function formatSingleKeyToken(token: string, isMac: boolean): string {
 export function formatShortcutBinding(binding: string | null): string {
   if (!binding) return '未割当';
   const isMac = isMacPlatform();
+
+  if (binding === 'alt') {
+    return isMac ? '⌥ Option' : 'Alt';
+  }
 
   // "+" 単体または末尾が "++"（例: "mod++"）の場合を正確に分解
   const tokens: string[] = [];

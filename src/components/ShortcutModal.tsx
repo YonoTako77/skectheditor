@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Keyboard,
@@ -14,6 +14,7 @@ import {
   eventToShortcutBinding,
   formatShortcutBinding,
   hasCustomShortcuts,
+  isAltModifierEvent,
   SHORTCUT_CATEGORIES,
   SHORTCUT_DEFINITION_MAP,
   SHORTCUT_DEFINITIONS,
@@ -39,6 +40,8 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
   const shortcuts = useShortcutConfig();
   const [recordingActionId, setRecordingActionId] =
     useState<ShortcutActionId | null>(null);
+  const [pendingAltRecording, setPendingAltRecording] = useState(false);
+  const pendingAltRecordingRef = useRef(false);
   const [pendingConflict, setPendingConflict] =
     useState<PendingConflict | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -46,10 +49,16 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
 
   const isCustomized = useMemo(() => hasCustomShortcuts(shortcuts), [shortcuts]);
 
+  const setPendingAlt = (value: boolean) => {
+    pendingAltRecordingRef.current = value;
+    setPendingAltRecording(value);
+  };
+
   // モーダルを閉じたときに一時状態をリセット
   useEffect(() => {
     if (!open) {
       setRecordingActionId(null);
+      setPendingAlt(false);
       setPendingConflict(null);
       setErrorMessage(null);
       setConfirmResetAll(false);
@@ -60,45 +69,72 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
   useEffect(() => {
     if (!open) return;
 
+    const commitRecordedBinding = (
+      targetActionId: ShortcutActionId,
+      binding: string
+    ) => {
+      const validation = validateShortcutBinding(binding);
+      if (!validation.valid) {
+        setErrorMessage(validation.reason);
+        return;
+      }
+
+      const conflictId = shortcutConfigActions.findConflict(
+        binding,
+        targetActionId
+      );
+      if (conflictId) {
+        setPendingConflict({
+          targetActionId,
+          conflictActionId: conflictId,
+          binding,
+        });
+        setRecordingActionId(null);
+        setErrorMessage(null);
+        return;
+      }
+
+      shortcutConfigActions.setBinding(targetActionId, binding);
+      setRecordingActionId(null);
+      setPendingConflict(null);
+      setErrorMessage(null);
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (recordingActionId) {
         e.preventDefault();
         e.stopPropagation();
 
         if (e.key === 'Escape') {
+          setPendingAlt(false);
           setRecordingActionId(null);
+          setErrorMessage(null);
+          return;
+        }
+
+        // Option / Alt 単体押下は「組み合わせ待ち」として保持し、他キー未押下で離したときに単体登録する
+        if (
+          isAltModifierEvent(e) &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.shiftKey
+        ) {
+          setPendingAlt(true);
           setErrorMessage(null);
           return;
         }
 
         const binding = eventToShortcutBinding(e);
-        if (!binding) return;
-
-        const validation = validateShortcutBinding(binding);
-        if (!validation.valid) {
-          setErrorMessage(validation.reason);
+        if (!binding) {
+          // 他の修飾キー（Shift/Ctrl/Cmd）が併用された場合は Option 単体待ちを解除
+          if (pendingAltRecordingRef.current) {
+            setPendingAlt(false);
+          }
           return;
         }
 
-        const conflictId = shortcutConfigActions.findConflict(
-          binding,
-          recordingActionId
-        );
-        if (conflictId) {
-          setPendingConflict({
-            targetActionId: recordingActionId,
-            conflictActionId: conflictId,
-            binding,
-          });
-          setRecordingActionId(null);
-          setErrorMessage(null);
-          return;
-        }
-
-        shortcutConfigActions.setBinding(recordingActionId, binding);
-        setRecordingActionId(null);
-        setPendingConflict(null);
-        setErrorMessage(null);
+        setPendingAlt(false);
+        commitRecordedBinding(recordingActionId, binding);
         return;
       }
 
@@ -114,14 +150,40 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
       }
     };
 
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (
+        !recordingActionId ||
+        !pendingAltRecordingRef.current ||
+        !isAltModifierEvent(e)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingAlt(false);
+      commitRecordedBinding(recordingActionId, 'alt');
+    };
+
+    const handleWindowBlur = () => {
+      if (pendingAltRecordingRef.current) {
+        setPendingAlt(false);
+      }
+    };
+
     window.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () =>
+    window.addEventListener('keyup', handleKeyUp, { capture: true });
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('keyup', handleKeyUp, { capture: true });
+      window.removeEventListener('blur', handleWindowBlur);
+    };
   }, [open, recordingActionId, pendingConflict, confirmResetAll, onClose]);
 
   if (!open) return null;
 
   const handleStartRecording = (actionId: ShortcutActionId) => {
+    setPendingAlt(false);
     setPendingConflict(null);
     setErrorMessage(null);
     setConfirmResetAll(false);
@@ -185,7 +247,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
                 キーボードショートカット設定
               </h2>
               <p className="mt-0.5 text-[11px] text-[#9e9e9e]">
-                キー欄をクリックして割り当てたいキーを押してください（Esc でキャンセル）
+                キー欄をクリックして割り当てたいキーを押してください（Option/Alt単体は押して離すと登録・Escでキャンセル）
               </p>
             </div>
           </div>
@@ -333,7 +395,9 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
                               }`}
                             >
                               {isRecording
-                                ? 'キーを入力…'
+                                ? pendingAltRecording
+                                  ? '離して単体登録…'
+                                  : 'キーを入力…'
                                 : formatShortcutBinding(currentBinding)}
                             </button>
 

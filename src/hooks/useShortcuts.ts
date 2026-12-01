@@ -1,7 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useShortcutConfig } from './useShortcutConfig';
 import {
   eventToShortcutBinding,
+  hasAltComboBinding,
+  isAltModifierEvent,
   SHORTCUT_DEFINITIONS,
   ShortcutActionId,
   ShortcutMap,
@@ -98,20 +100,15 @@ export function useShortcuts({
   onZoomReset,
 }: ShortcutHandlers) {
   const shortcuts = useShortcutConfig();
+  const pendingStandaloneAltRef = useRef(false);
 
   useEffect(() => {
-    if (disabled) return;
+    if (disabled) {
+      pendingStandaloneAltRef.current = false;
+      return;
+    }
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // 入力フィールド操作中はすべてのショートカットを無効化
-      if (isEditableElement(e.target)) return;
-
-      const pressed = eventToShortcutBinding(e);
-      if (!pressed) return;
-
-      const actionId = resolveMatchedAction(pressed, shortcuts);
-      if (!actionId) return;
-
+    const executeAction = (actionId: ShortcutActionId, e: KeyboardEvent) => {
       switch (actionId) {
         case 'selectPen':
           e.preventDefault();
@@ -220,8 +217,67 @@ export function useShortcuts({
       }
     };
 
+    const altComboExists = hasAltComboBinding(shortcuts);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // 入力フィールド操作中はすべてのショートカットを無効化
+      if (isEditableElement(e.target)) {
+        pendingStandaloneAltRef.current = false;
+        return;
+      }
+
+      // Option / Alt 単体ショートカットの判定（組み合わせ併用時は keyup 発動で誤作動を防止）
+      if (isAltModifierEvent(e) && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        const altAction = resolveMatchedAction('alt', shortcuts);
+        if (!altAction) return;
+        if (e.repeat) {
+          e.preventDefault();
+          return;
+        }
+        if (!altComboExists) {
+          executeAction(altAction, e);
+        } else {
+          pendingStandaloneAltRef.current = true;
+        }
+        return;
+      }
+
+      // 他のキーが押されたため Option 単体待機を解除
+      pendingStandaloneAltRef.current = false;
+
+      const pressed = eventToShortcutBinding(e);
+      if (!pressed) return;
+
+      const actionId = resolveMatchedAction(pressed, shortcuts);
+      if (!actionId) return;
+
+      executeAction(actionId, e);
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (!pendingStandaloneAltRef.current || !isAltModifierEvent(e)) return;
+      pendingStandaloneAltRef.current = false;
+      if (isEditableElement(e.target)) return;
+
+      const altAction = resolveMatchedAction('alt', shortcuts);
+      if (!altAction) return;
+      executeAction(altAction, e);
+    };
+
+    const cancelPendingAlt = () => {
+      pendingStandaloneAltRef.current = false;
+    };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', cancelPendingAlt);
+    window.addEventListener('pointerdown', cancelPendingAlt);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', cancelPendingAlt);
+      window.removeEventListener('pointerdown', cancelPendingAlt);
+    };
   }, [
     disabled,
     shortcuts,
