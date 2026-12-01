@@ -36,6 +36,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
   const eyedropperLoupeRef = useRef<HTMLDivElement | null>(null);
   const isSamplingRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
   const lastSampledHexRef = useRef<string | null>(null);
 
   // 資料画像読み込み時にピクセル参照用オフスクリーンCanvasを1回だけ生成
@@ -115,11 +116,96 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     [onPickColor, updateEyedropperLoupe, view.isFlippedH, view.isGrayscale]
   );
 
+  const finalizeReferenceSampling = useCallback(
+    (commitPoint?: { clientX: number; clientY: number }) => {
+      if (!isSamplingRef.current) return;
+
+      const pointerId = activePointerIdRef.current;
+      const fallbackHex = lastSampledHexRef.current;
+
+      isSamplingRef.current = false;
+      activePointerIdRef.current = null;
+      activePointerTypeRef.current = null;
+      lastSampledHexRef.current = null;
+
+      const committed = commitPoint
+        ? sampleAtClientPoint(commitPoint.clientX, commitPoint.clientY, true)
+        : null;
+      if (!committed && fallbackHex) {
+        onPickColor(fallbackHex, true);
+      }
+      updateEyedropperLoupe(0, 0, null, false);
+
+      const stage = refStageRef.current;
+      if (stage && pointerId !== null) {
+        try {
+          if (stage.hasPointerCapture(pointerId)) {
+            stage.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [onPickColor, sampleAtClientPoint, updateEyedropperLoupe]
+  );
+
+  const finalizeReferenceSamplingRef = useRef(finalizeReferenceSampling);
+  finalizeReferenceSamplingRef.current = finalizeReferenceSampling;
+
+  useEffect(() => {
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      if (!isSamplingRef.current) return;
+      if (
+        activePointerIdRef.current !== null &&
+        e.pointerId !== activePointerIdRef.current &&
+        activePointerTypeRef.current !== e.pointerType
+      ) {
+        return;
+      }
+      finalizeReferenceSamplingRef.current({
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+    };
+
+    const handleWindowBlur = () => {
+      if (!isSamplingRef.current) return;
+      finalizeReferenceSamplingRef.current();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && isSamplingRef.current) {
+        finalizeReferenceSamplingRef.current();
+      }
+    };
+
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (isSamplingRef.current) {
+        finalizeReferenceSamplingRef.current();
+      }
+    };
+  }, []);
+
   const handleStagePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!isEyedropperActive || !reference.url) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      if (isSamplingRef.current) return;
+      if (e.pointerType === 'pen' && e.button === 2) return;
+      if (isSamplingRef.current) {
+        if (activePointerTypeRef.current === 'pen' && e.pointerType === 'touch') {
+          return;
+        }
+        finalizeReferenceSampling();
+      }
 
       e.preventDefault();
       try {
@@ -130,21 +216,37 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
 
       isSamplingRef.current = true;
       activePointerIdRef.current = e.pointerId;
+      activePointerTypeRef.current = e.pointerType;
       lastSampledHexRef.current = null;
       sampleAtClientPoint(e.clientX, e.clientY, false);
     },
-    [isEyedropperActive, reference.url, sampleAtClientPoint]
+    [
+      finalizeReferenceSampling,
+      isEyedropperActive,
+      reference.url,
+      sampleAtClientPoint,
+    ]
   );
 
   const handleStagePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (
+        isSamplingRef.current &&
+        e.pointerType !== 'touch' &&
+        e.buttons === 0 &&
+        (activePointerIdRef.current === e.pointerId ||
+          activePointerTypeRef.current === e.pointerType)
+      ) {
+        finalizeReferenceSampling();
+        return;
+      }
       if (!isSamplingRef.current || activePointerIdRef.current !== e.pointerId) {
         return;
       }
       e.preventDefault();
       sampleAtClientPoint(e.clientX, e.clientY, false);
     },
-    [sampleAtClientPoint]
+    [finalizeReferenceSampling, sampleAtClientPoint]
   );
 
   const handleStagePointerUp = useCallback(
@@ -152,26 +254,23 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       if (!isSamplingRef.current || activePointerIdRef.current !== e.pointerId) {
         return;
       }
-
-      const committed = sampleAtClientPoint(e.clientX, e.clientY, true);
-      if (!committed && lastSampledHexRef.current) {
-        onPickColor(lastSampledHexRef.current, true);
-      }
-      updateEyedropperLoupe(0, 0, null, false);
-
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-      }
-
-      isSamplingRef.current = false;
-      activePointerIdRef.current = null;
-      lastSampledHexRef.current = null;
+      finalizeReferenceSampling({ clientX: e.clientX, clientY: e.clientY });
     },
-    [onPickColor, sampleAtClientPoint, updateEyedropperLoupe]
+    [finalizeReferenceSampling]
+  );
+
+  const handleStageLostPointerCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isSamplingRef.current) return;
+      if (
+        activePointerIdRef.current !== null &&
+        activePointerIdRef.current !== e.pointerId
+      ) {
+        return;
+      }
+      finalizeReferenceSampling();
+    },
+    [finalizeReferenceSampling]
   );
 
   const openFilePicker = useCallback(() => {
@@ -263,6 +362,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
+          onLostPointerCapture={handleStageLostPointerCapture}
           onContextMenu={
             canSampleReference ? (e) => e.preventDefault() : undefined
           }

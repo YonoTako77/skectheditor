@@ -120,6 +120,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     handlePointerMove,
     handlePointerUp,
     handlePointerCancel,
+    handleLostPointerCapture,
     handlePointerLeave,
   } = useCanvasDrawing({
     canvasRefs,
@@ -184,6 +185,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
+          onLostPointerCapture={handleLostPointerCapture}
           onPointerLeave={handlePointerLeave}
           onContextMenu={(e) => e.preventDefault()}
           className="stage-frame touch-none cursor-crosshair overflow-hidden rounded-[3px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.48)] ring-1 ring-black/20"

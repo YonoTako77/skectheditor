@@ -1,4 +1,4 @@
-import React, { MutableRefObject, useCallback, useRef } from 'react';
+import React, { MutableRefObject, useCallback, useEffect, useRef } from 'react';
 import {
   BrushConfig,
   CanvasRefs,
@@ -77,6 +77,7 @@ export function useCanvasDrawing({
   const isSamplingRef = useRef(false);
   const lastSampledHexRef = useRef<string | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
   const activeStrokeLayerIdRef = useRef<string | null>(null);
   const activeStrokeToolRef = useRef<ToolType>('pen');
   const activeStrokeColorRef = useRef<string>('#141414');
@@ -286,14 +287,227 @@ export function useCanvasDrawing({
     []
   );
 
+  const releaseCapturedPointer = useCallback((pointerId: number | null) => {
+    if (pointerId === null) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    try {
+      if (stage.hasPointerCapture(pointerId)) {
+        stage.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  }, [stageRef]);
+
+  const finalizeSampling = useCallback(
+    (commitPoint?: { clientX: number; clientY: number }) => {
+      if (!isSamplingRef.current) return;
+
+      const pointerId = activePointerIdRef.current;
+      const fallbackHex = lastSampledHexRef.current;
+
+      // 先にロックを解除し、releasePointerCapture経由の再入（lostpointercapture等）での二重確定を防ぐ
+      isSamplingRef.current = false;
+      activePointerIdRef.current = null;
+      activePointerTypeRef.current = null;
+      lastSampledHexRef.current = null;
+
+      const committed = commitPoint
+        ? sampleAtClientPoint(commitPoint.clientX, commitPoint.clientY, true)
+        : null;
+      if (!committed && fallbackHex) {
+        onPickColor(fallbackHex, true);
+      }
+      updateEyedropperLoupe(0, 0, null, false);
+      releaseCapturedPointer(pointerId);
+    },
+    [
+      onPickColor,
+      releaseCapturedPointer,
+      sampleAtClientPoint,
+      updateEyedropperLoupe,
+    ]
+  );
+
+  const finalizeDrawingStroke = useCallback(() => {
+    if (!isDrawingRef.current) return;
+
+    const pointerId = activePointerIdRef.current;
+    const layerId = activeStrokeLayerIdRef.current;
+    const before = beforeImageDataRef.current;
+    const tool = activeStrokeToolRef.current;
+    const color = activeStrokeColorRef.current;
+    const opacity = activeStrokeOpacityRef.current;
+    const usesBuffer = activeStrokeUsesBufferRef.current;
+    const watercolorEdge = activeStrokeWatercolorEdgeRef.current;
+    const lastPoint = lastPointRef.current;
+    const lastMid = lastMidPointRef.current;
+    const lastWidth = lastStrokeWidthRef.current;
+    const wcBounds = watercolorStateRef.current?.bounds ?? null;
+    const bufferCanvas = strokeBufferCanvasRef.current;
+
+    // 先に全ストローク状態をリセットして冪等性を保証（二重確定・永久ロック防止）
+    isDrawingRef.current = false;
+    activePointerIdRef.current = null;
+    activePointerTypeRef.current = null;
+    activeStrokeLayerIdRef.current = null;
+    activeStrokeUsesBufferRef.current = false;
+    beforeImageDataRef.current = null;
+    lastPointRef.current = null;
+    lastMidPointRef.current = null;
+    lastPressureRef.current = 0.5;
+    oilStateRef.current = null;
+    watercolorStateRef.current = null;
+
+    if (layerId) {
+      const canvas = canvasRefs.current.layerCanvases.get(layerId);
+      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      if (canvas && ctx) {
+        if (usesBuffer && bufferCanvas) {
+          const bufferCtx = bufferCanvas.getContext('2d', {
+            willReadFrequently: true,
+          });
+          if (bufferCtx) {
+            // 半透明ペンの場合は最終点までストロークを閉じる
+            if (tool === 'pen' && lastPoint && lastMid) {
+              bufferCtx.save();
+              applyStandardBrushStyle(bufferCtx, tool, color, lastWidth);
+              bufferCtx.beginPath();
+              bufferCtx.moveTo(lastMid.x, lastMid.y);
+              bufferCtx.lineTo(lastPoint.x, lastPoint.y);
+              bufferCtx.stroke();
+              bufferCtx.restore();
+            }
+
+            // 水彩境界エフェクトをバウンディングボックス内のみへ適用
+            if (tool === 'watercolor' && watercolorEdge && wcBounds) {
+              applyWatercolorEdgeEffect(bufferCtx, wcBounds, brush.size);
+            }
+
+            // 一時バッファをアクティブレイヤーへ1回だけ合成（重ねムラを防止）
+            ctx.save();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = opacity;
+            ctx.drawImage(bufferCanvas, 0, 0);
+            ctx.restore();
+
+            bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
+          }
+          bufferCanvas.style.opacity = '0';
+        } else if ((tool === 'pen' || tool === 'eraser') && lastPoint && lastMid) {
+          // 通常ペン・消しゴムは最終点までストロークを閉じる
+          ctx.save();
+          applyStandardBrushStyle(ctx, tool, color, lastWidth);
+          ctx.beginPath();
+          ctx.moveTo(lastMid.x, lastMid.y);
+          ctx.lineTo(lastPoint.x, lastPoint.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (before) {
+          const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          onStrokeComplete({
+            layerId,
+            before,
+            after,
+          });
+        }
+      }
+    } else if (usesBuffer && bufferCanvas) {
+      const bufferCtx = bufferCanvas.getContext('2d');
+      bufferCtx?.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
+      bufferCanvas.style.opacity = '0';
+    }
+
+    releaseCapturedPointer(pointerId);
+  }, [
+    applyStandardBrushStyle,
+    brush.size,
+    canvasRefs,
+    onStrokeComplete,
+    releaseCapturedPointer,
+    strokeBufferCanvasRef,
+  ]);
+
+  const finalizeAnyActiveInteraction = useCallback(
+    (commitPoint?: { clientX: number; clientY: number }) => {
+      if (isSamplingRef.current) {
+        finalizeSampling(commitPoint);
+      }
+      if (isDrawingRef.current) {
+        finalizeDrawingStroke();
+      }
+    },
+    [finalizeDrawingStroke, finalizeSampling]
+  );
+
+  const finalizeAnyRef = useRef(finalizeAnyActiveInteraction);
+  finalizeAnyRef.current = finalizeAnyActiveInteraction;
+
+  // キャンバス外・ウィンドウ外でのペン離上・フォーカス喪失を確実に捕捉するグローバル監視
+  useEffect(() => {
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      if (!isDrawingRef.current && !isSamplingRef.current) return;
+      if (
+        activePointerIdRef.current !== null &&
+        e.pointerId !== activePointerIdRef.current &&
+        activePointerTypeRef.current !== e.pointerType
+      ) {
+        return;
+      }
+      finalizeAnyRef.current({ clientX: e.clientX, clientY: e.clientY });
+    };
+
+    const handleWindowBlur = () => {
+      if (!isDrawingRef.current && !isSamplingRef.current) return;
+      finalizeAnyRef.current();
+    };
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'hidden' &&
+        (isDrawingRef.current || isSamplingRef.current)
+      ) {
+        finalizeAnyRef.current();
+      }
+    };
+
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (isDrawingRef.current || isSamplingRef.current) {
+        finalizeAnyRef.current();
+      }
+    };
+  }, []);
+
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // マウスは左クリックのみ対応
+      // マウスは左クリックのみ、ペンの右クリック側サイドボタンは無視
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (e.pointerType === 'pen' && e.button === 2) return;
 
       // スポイトツール時は描画・履歴保存を行わず合成色を抽出
       if (brush.tool === 'eyedropper') {
-        if (isSamplingRef.current) return;
+        if (isDrawingRef.current) {
+          finalizeDrawingStroke();
+        }
+        if (isSamplingRef.current) {
+          // ペン操作中のパーム（touch）接触は無視、それ以外は取りこぼし復帰として前回を確定
+          if (activePointerTypeRef.current === 'pen' && e.pointerType === 'touch') {
+            return;
+          }
+          finalizeSampling();
+        }
         e.preventDefault();
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -302,13 +516,31 @@ export function useCanvasDrawing({
         }
         isSamplingRef.current = true;
         activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = e.pointerType;
         lastSampledHexRef.current = null;
         sampleAtClientPoint(e.clientX, e.clientY, false);
         return;
       }
 
-      // すでに別ポインタで描画中なら無視（パーム誤操作やマルチタッチ防止）
-      if (isDrawingRef.current) return;
+      if (isSamplingRef.current) {
+        finalizeSampling();
+      }
+
+      // すでに描画中フラグが残っている場合の判定：
+      // - ペン描画中のパーム（touch）やマルチタッチの2本目指は引き続き無視
+      // - 新たなペン／マウス接地や同一pointerIdはキャンバス外でpointerupを取りこぼした状態のため前回ストロークを確定して即復帰
+      if (isDrawingRef.current) {
+        const isPalmDuringPen =
+          activePointerTypeRef.current === 'pen' && e.pointerType === 'touch';
+        const isSecondTouchFinger =
+          activePointerTypeRef.current === 'touch' &&
+          e.pointerType === 'touch' &&
+          activePointerIdRef.current !== e.pointerId;
+        if (isPalmDuringPen || isSecondTouchFinger) {
+          return;
+        }
+        finalizeDrawingStroke();
+      }
 
       if (!isActiveLayerVisible) {
         onHiddenLayerDrawAttempt?.();
@@ -343,6 +575,7 @@ export function useCanvasDrawing({
 
       isDrawingRef.current = true;
       activePointerIdRef.current = e.pointerId;
+      activePointerTypeRef.current = e.pointerType;
       activeStrokeLayerIdRef.current = activeLayerId;
       activeStrokeToolRef.current = tool;
       activeStrokeColorRef.current = brush.color;
@@ -440,6 +673,8 @@ export function useCanvasDrawing({
       brush.tool,
       brush.watercolorEdge,
       canvasRefs,
+      finalizeDrawingStroke,
+      finalizeSampling,
       getCanvasPoint,
       isActiveLayerVisible,
       isFlippedH,
@@ -453,6 +688,19 @@ export function useCanvasDrawing({
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // ペンやマウスがボタン非押下（ホバー状態）で戻ってきた場合は、未完了ストロークを安全確定して即解放
+      if (
+        (isDrawingRef.current || isSamplingRef.current) &&
+        e.pointerType !== 'touch' &&
+        e.buttons === 0 &&
+        (activePointerIdRef.current === e.pointerId ||
+          activePointerTypeRef.current === e.pointerType)
+      ) {
+        finalizeAnyActiveInteraction();
+        updateCursorPreview(e.clientX, e.clientY, true);
+        return;
+      }
+
       if (isSamplingRef.current && activePointerIdRef.current === e.pointerId) {
         e.preventDefault();
         sampleAtClientPoint(e.clientX, e.clientY, false);
@@ -656,6 +904,7 @@ export function useCanvasDrawing({
     [
       applyStandardBrushStyle,
       canvasRefs,
+      finalizeAnyActiveInteraction,
       getCanvasPoint,
       isFlippedH,
       resolveStrokeDynamics,
@@ -667,25 +916,8 @@ export function useCanvasDrawing({
 
   const finishStroke = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      // スポイト確定（pointerupで色を確定して直前の描画ツールへ自動復帰）
       if (isSamplingRef.current && activePointerIdRef.current === e.pointerId) {
-        const committed = sampleAtClientPoint(e.clientX, e.clientY, true);
-        if (!committed && lastSampledHexRef.current) {
-          onPickColor(lastSampledHexRef.current, true);
-        }
-        updateEyedropperLoupe(0, 0, null, false);
-
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          try {
-            e.currentTarget.releasePointerCapture(e.pointerId);
-          } catch {
-            // ignore
-          }
-        }
-
-        isSamplingRef.current = false;
-        activePointerIdRef.current = null;
-        lastSampledHexRef.current = null;
+        finalizeSampling({ clientX: e.clientX, clientY: e.clientY });
         return;
       }
 
@@ -693,130 +925,23 @@ export function useCanvasDrawing({
         return;
       }
 
-      const layerId = activeStrokeLayerIdRef.current;
-      const before = beforeImageDataRef.current;
-      const tool = activeStrokeToolRef.current;
-      const color = activeStrokeColorRef.current;
-      const opacity = activeStrokeOpacityRef.current;
-      const usesBuffer = activeStrokeUsesBufferRef.current;
-      const bufferCanvas = strokeBufferCanvasRef.current;
-
-      if (layerId) {
-        const canvas = canvasRefs.current.layerCanvases.get(layerId);
-        const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-        if (canvas && ctx) {
-          if (usesBuffer && bufferCanvas) {
-            const bufferCtx = bufferCanvas.getContext('2d', {
-              willReadFrequently: true,
-            });
-            if (bufferCtx) {
-              // 半透明ペンの場合は最終点までストロークを閉じる
-              if (tool === 'pen') {
-                const lastPoint = lastPointRef.current;
-                const lastMid = lastMidPointRef.current;
-                if (lastPoint && lastMid) {
-                  bufferCtx.save();
-                  applyStandardBrushStyle(
-                    bufferCtx,
-                    tool,
-                    color,
-                    lastStrokeWidthRef.current
-                  );
-                  bufferCtx.beginPath();
-                  bufferCtx.moveTo(lastMid.x, lastMid.y);
-                  bufferCtx.lineTo(lastPoint.x, lastPoint.y);
-                  bufferCtx.stroke();
-                  bufferCtx.restore();
-                }
-              }
-
-              // 水彩境界エフェクトをバウンディングボックス内のみへ適用
-              if (
-                tool === 'watercolor' &&
-                activeStrokeWatercolorEdgeRef.current &&
-                watercolorStateRef.current?.bounds
-              ) {
-                applyWatercolorEdgeEffect(
-                  bufferCtx,
-                  watercolorStateRef.current.bounds,
-                  brush.size
-                );
-              }
-
-              // 一時バッファをアクティブレイヤーへ1回だけ合成（重ねムラを防止）
-              ctx.save();
-              ctx.globalCompositeOperation = 'source-over';
-              ctx.globalAlpha = opacity;
-              ctx.drawImage(bufferCanvas, 0, 0);
-              ctx.restore();
-
-              bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
-            }
-            bufferCanvas.style.opacity = '0';
-          } else if (tool === 'pen' || tool === 'eraser') {
-            // 通常ペン・消しゴムは最終点までストロークを閉じる
-            const lastPoint = lastPointRef.current;
-            const lastMid = lastMidPointRef.current;
-            if (lastPoint && lastMid) {
-              ctx.save();
-              applyStandardBrushStyle(
-                ctx,
-                tool,
-                color,
-                lastStrokeWidthRef.current
-              );
-              ctx.beginPath();
-              ctx.moveTo(lastMid.x, lastMid.y);
-              ctx.lineTo(lastPoint.x, lastPoint.y);
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
-
-          if (before) {
-            const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            onStrokeComplete({
-              layerId,
-              before,
-              after,
-            });
-          }
-        }
-      } else if (usesBuffer && bufferCanvas) {
-        const bufferCtx = bufferCanvas.getContext('2d');
-        bufferCtx?.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
-        bufferCanvas.style.opacity = '0';
-      }
-
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        try {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-      }
-
-      isDrawingRef.current = false;
-      activePointerIdRef.current = null;
-      activeStrokeLayerIdRef.current = null;
-      activeStrokeUsesBufferRef.current = false;
-      beforeImageDataRef.current = null;
-      lastPointRef.current = null;
-      lastMidPointRef.current = null;
-      lastPressureRef.current = 0.5;
-      oilStateRef.current = null;
-      watercolorStateRef.current = null;
+      finalizeDrawingStroke();
     },
-    [
-      applyStandardBrushStyle,
-      brush.size,
-      canvasRefs,
-      onPickColor,
-      onStrokeComplete,
-      sampleAtClientPoint,
-      strokeBufferCanvasRef,
-      updateEyedropperLoupe,
-    ]
+    [finalizeDrawingStroke, finalizeSampling]
+  );
+
+  const handleLostPointerCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isDrawingRef.current && !isSamplingRef.current) return;
+      if (
+        activePointerIdRef.current !== null &&
+        activePointerIdRef.current !== e.pointerId
+      ) {
+        return;
+      }
+      finalizeAnyActiveInteraction();
+    },
+    [finalizeAnyActiveInteraction]
   );
 
   const handlePointerLeave = useCallback(() => {
@@ -831,6 +956,7 @@ export function useCanvasDrawing({
     handlePointerMove,
     handlePointerUp: finishStroke,
     handlePointerCancel: finishStroke,
+    handleLostPointerCapture,
     handlePointerLeave,
   };
 }
