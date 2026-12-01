@@ -1,4 +1,11 @@
 import { useEffect } from 'react';
+import { useShortcutConfig } from './useShortcutConfig';
+import {
+  eventToShortcutBinding,
+  SHORTCUT_DEFINITIONS,
+  ShortcutActionId,
+  ShortcutMap,
+} from '../utils/shortcuts';
 
 interface ShortcutHandlers {
   disabled?: boolean;
@@ -7,11 +14,15 @@ interface ShortcutHandlers {
   onSelectOil: () => void;
   onSelectEraser: () => void;
   onSelectEyedropper: () => void;
+  onTogglePressure?: () => void;
   onToggleGrid: () => void;
   onToggleFlipH: () => void;
   onToggleDrawingFlipH?: () => void;
   onToggleGrayscale: () => void;
+  onToggleLayout?: () => void;
   onToggleFocusMode: () => void;
+  onToggleLayerPanel?: () => void;
+  onToggleTimer?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onAdjustBrushSize?: (delta: number) => void;
@@ -29,6 +40,40 @@ function isEditableElement(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+function resolveMatchedAction(
+  pressed: string,
+  shortcuts: ShortcutMap
+): ShortcutActionId | null {
+  // 1. ユーザー設定・標準設定との完全一致を最優先
+  for (const def of SHORTCUT_DEFINITIONS) {
+    if (shortcuts[def.id] === pressed) {
+      return def.id;
+    }
+  }
+
+  // 2. 標準割り当てを維持している場合の操作互換エイリアス（他機能に明示割当されていない場合のみ有効）
+  if (shortcuts.redo === 'mod+y' && pressed === 'mod+shift+z') {
+    return 'redo';
+  }
+  if (
+    shortcuts.zoomIn === '+' &&
+    (pressed === '=' || pressed === 'mod++' || pressed === 'mod+=')
+  ) {
+    return 'zoomIn';
+  }
+  if (
+    shortcuts.zoomOut === '-' &&
+    (pressed === 'mod+-' || pressed === 'mod+_')
+  ) {
+    return 'zoomOut';
+  }
+  if (shortcuts.zoomReset === '0' && pressed === 'mod+0') {
+    return 'zoomReset';
+  }
+
+  return null;
+}
+
 export function useShortcuts({
   disabled = false,
   onSelectPen,
@@ -36,11 +81,15 @@ export function useShortcuts({
   onSelectOil,
   onSelectEraser,
   onSelectEyedropper,
+  onTogglePressure,
   onToggleGrid,
   onToggleFlipH,
   onToggleDrawingFlipH,
   onToggleGrayscale,
+  onToggleLayout,
   onToggleFocusMode,
+  onToggleLayerPanel,
+  onToggleTimer,
   onUndo,
   onRedo,
   onAdjustBrushSize,
@@ -48,128 +97,124 @@ export function useShortcuts({
   onZoomOut,
   onZoomReset,
 }: ShortcutHandlers) {
+  const shortcuts = useShortcutConfig();
+
   useEffect(() => {
     if (disabled) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      const hasModifier = e.ctrlKey || e.metaKey;
-      const keyLower = e.key.toLowerCase();
-
-      // Ctrl/Cmd + Z / Y (Undo / Redo)
-      if (hasModifier && !e.altKey) {
-        if (keyLower === 'z') {
-          if (isEditableElement(e.target)) return;
-          e.preventDefault();
-          if (e.shiftKey) {
-            onRedo();
-          } else {
-            onUndo();
-          }
-          return;
-        }
-        if (keyLower === 'y') {
-          if (isEditableElement(e.target)) return;
-          e.preventDefault();
-          onRedo();
-          return;
-        }
-        if ((e.key === '-' || e.key === '_') && onZoomOut) {
-          if (isEditableElement(e.target)) return;
-          e.preventDefault();
-          onZoomOut();
-          return;
-        }
-        if ((e.key === '+' || e.key === '=') && onZoomIn) {
-          if (isEditableElement(e.target)) return;
-          e.preventDefault();
-          onZoomIn();
-          return;
-        }
-        if (e.key === '0' && onZoomReset) {
-          if (isEditableElement(e.target)) return;
-          e.preventDefault();
-          onZoomReset();
-          return;
-        }
-        return;
-      }
-
-      // 入力フィールド操作中は単一キーショートカットを無効化
+      // 入力フィールド操作中はすべてのショートカットを無効化
       if (isEditableElement(e.target)) return;
-      if (e.altKey) return;
 
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        onToggleFocusMode();
-        return;
-      }
+      const pressed = eventToShortcutBinding(e);
+      if (!pressed) return;
 
-      switch (keyLower) {
-        case 'b':
+      const actionId = resolveMatchedAction(pressed, shortcuts);
+      if (!actionId) return;
+
+      switch (actionId) {
+        case 'selectPen':
           e.preventDefault();
           onSelectPen();
           break;
-        case 'w':
+        case 'selectWatercolor':
           e.preventDefault();
           onSelectWatercolor();
           break;
-        case 'o':
+        case 'selectOil':
           e.preventDefault();
           onSelectOil();
           break;
-        case 'e':
+        case 'selectEraser':
           e.preventDefault();
           onSelectEraser();
           break;
-        case 'i':
+        case 'selectEyedropper':
           e.preventDefault();
           onSelectEyedropper();
           break;
-        case 'g':
-          e.preventDefault();
-          onToggleGrid();
-          break;
-        case 'h':
-          e.preventDefault();
-          if (e.shiftKey && onToggleDrawingFlipH) {
-            onToggleDrawingFlipH();
-          } else {
-            onToggleFlipH();
-          }
-          break;
-        case 'm':
-          e.preventDefault();
-          onToggleGrayscale();
-          break;
-        case '[':
+        case 'brushSizeDown':
           if (onAdjustBrushSize) {
             e.preventDefault();
             onAdjustBrushSize(-2);
           }
           break;
-        case ']':
+        case 'brushSizeUp':
           if (onAdjustBrushSize) {
             e.preventDefault();
             onAdjustBrushSize(2);
           }
           break;
-        case '-':
+        case 'togglePressure':
+          if (onTogglePressure) {
+            e.preventDefault();
+            onTogglePressure();
+          }
+          break;
+        case 'toggleGrid':
+          e.preventDefault();
+          onToggleGrid();
+          break;
+        case 'toggleFlipH':
+          e.preventDefault();
+          onToggleFlipH();
+          break;
+        case 'toggleDrawingFlipH':
+          if (onToggleDrawingFlipH) {
+            e.preventDefault();
+            onToggleDrawingFlipH();
+          }
+          break;
+        case 'toggleGrayscale':
+          e.preventDefault();
+          onToggleGrayscale();
+          break;
+        case 'toggleLayout':
+          if (onToggleLayout) {
+            e.preventDefault();
+            onToggleLayout();
+          }
+          break;
+        case 'zoomOut':
           if (onZoomOut) {
             e.preventDefault();
             onZoomOut();
           }
           break;
-        case '+':
-        case '=':
+        case 'zoomIn':
           if (onZoomIn) {
             e.preventDefault();
             onZoomIn();
           }
           break;
-        case '0':
+        case 'zoomReset':
           if (onZoomReset) {
             e.preventDefault();
             onZoomReset();
+          }
+          break;
+        case 'undo':
+          e.preventDefault();
+          onUndo();
+          break;
+        case 'redo':
+          e.preventDefault();
+          onRedo();
+          break;
+        case 'toggleFocusMode':
+          e.preventDefault();
+          onToggleFocusMode();
+          break;
+        case 'toggleLayerPanel':
+          if (onToggleLayerPanel) {
+            e.preventDefault();
+            onToggleLayerPanel();
+          }
+          break;
+        case 'toggleTimer':
+          if (onToggleTimer) {
+            e.preventDefault();
+            onToggleTimer();
           }
           break;
       }
@@ -179,6 +224,7 @@ export function useShortcuts({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     disabled,
+    shortcuts,
     onAdjustBrushSize,
     onRedo,
     onSelectEraser,
@@ -191,6 +237,10 @@ export function useShortcuts({
     onToggleFocusMode,
     onToggleGrayscale,
     onToggleGrid,
+    onToggleLayerPanel,
+    onToggleLayout,
+    onTogglePressure,
+    onToggleTimer,
     onUndo,
     onZoomIn,
     onZoomOut,

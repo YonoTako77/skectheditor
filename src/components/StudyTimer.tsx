@@ -14,6 +14,8 @@ import {
   studyTimerActions,
   useStudyTimer,
 } from '../hooks/useStudyTimer';
+import { useShortcutConfig } from '../hooks/useShortcutConfig';
+import { formatTooltipWithShortcut } from '../utils/shortcuts';
 
 const TIMER_PRESETS: ReadonlyArray<{ label: string; seconds: number }> = [
   { label: '30秒', seconds: 30 },
@@ -35,6 +37,7 @@ interface StudyTimerTriggerProps {
 export const StudyTimerTrigger: React.FC<StudyTimerTriggerProps> = React.memo(
   ({ triggerRef, isOpen, onToggle }) => {
     const timer = useStudyTimer();
+    const shortcuts = useShortcutConfig();
     const formatted = formatTimerDisplay(timer.displaySec);
 
     const buttonToneClass = timer.isFinished
@@ -50,11 +53,12 @@ export const StudyTimerTrigger: React.FC<StudyTimerTriggerProps> = React.memo(
         ref={triggerRef}
         type="button"
         onClick={onToggle}
-        title={
+        title={formatTooltipWithShortcut(
           timer.mode === 'countdown'
             ? `タイマー ${formatted}（カウントダウン）`
-            : `ストップウォッチ ${formatted}`
-        }
+            : `ストップウォッチ ${formatted}`,
+          shortcuts.toggleTimer
+        )}
         aria-label="タイマー設定"
         aria-expanded={isOpen}
         className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 sm:px-2 xl:h-8.5 whitespace-nowrap ${buttonToneClass}`}

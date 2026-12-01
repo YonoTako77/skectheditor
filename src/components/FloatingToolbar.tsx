@@ -11,6 +11,7 @@ import {
   FlipHorizontal2,
   Gauge,
   Grid3X3,
+  Keyboard,
   Layers,
   Minus,
   Paintbrush,
@@ -37,6 +38,11 @@ import { isDrawingTool, isPaintTool } from '../utils/brushEngine';
 import { getExportDimensions } from '../utils/canvasUtils';
 import { PWAInstallButton } from './PWAInstallButton';
 import { StudyTimerPopover, StudyTimerTrigger } from './StudyTimer';
+import { useShortcutConfig } from '../hooks/useShortcutConfig';
+import {
+  formatShortcutBinding,
+  formatTooltipWithShortcut,
+} from '../utils/shortcuts';
 
 const PRESET_COLORS = [
   { hex: '#141414', label: '黒' },
@@ -96,6 +102,7 @@ interface FloatingToolbarProps {
   onRedo: () => void;
   onExportPng: (mode: ExportMode) => void;
   onRequestResetWorkspace: () => void;
+  onOpenShortcuts: () => void;
 }
 
 export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
@@ -123,7 +130,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onRedo,
   onExportPng,
   onRequestResetWorkspace,
+  onOpenShortcuts,
 }) => {
+  const shortcuts = useShortcutConfig();
   const [showColorPalette, setShowColorPalette] = useState(false);
   const [showBrushSettings, setShowBrushSettings] = useState(false);
   const [showGridSettings, setShowGridSettings] = useState(false);
@@ -313,7 +322,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={() => onChangeBrush({ tool: 'pen' })}
-            title="ペン (B)"
+            title={formatTooltipWithShortcut('ペン', shortcuts.selectPen)}
             aria-label="ペン"
             aria-pressed={brush.tool === 'pen'}
             className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 ${
@@ -327,7 +336,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={() => onChangeBrush({ tool: 'watercolor' })}
-            title="水彩ブラシ（透明感・重ね塗り） (W)"
+            title={formatTooltipWithShortcut(
+              '水彩ブラシ（透明感・重ね塗り）',
+              shortcuts.selectWatercolor
+            )}
             aria-label="水彩"
             aria-pressed={brush.tool === 'watercolor'}
             className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 ${
@@ -341,7 +353,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={() => onChangeBrush({ tool: 'oil' })}
-            title="油彩ブラシ（厚塗り・混色） (O)"
+            title={formatTooltipWithShortcut(
+              '油彩ブラシ（厚塗り・混色）',
+              shortcuts.selectOil
+            )}
             aria-label="油彩"
             aria-pressed={brush.tool === 'oil'}
             className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 ${
@@ -355,7 +370,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={() => onChangeBrush({ tool: 'eraser' })}
-            title="消しゴム (E)"
+            title={formatTooltipWithShortcut('消しゴム', shortcuts.selectEraser)}
             aria-label="消しゴム"
             aria-pressed={brush.tool === 'eraser'}
             className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 ${
@@ -369,7 +384,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={() => onChangeBrush({ tool: 'eyedropper' })}
-            title="スポイト（資料・描画から色抽出） (I)"
+            title={formatTooltipWithShortcut(
+              'スポイト（資料・描画から色抽出）',
+              shortcuts.selectEyedropper
+            )}
             aria-label="スポイト"
             aria-pressed={brush.tool === 'eyedropper'}
             className={`flex h-8 w-8 items-center justify-center rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 ${
@@ -565,11 +583,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             onClick={() =>
               onChangeBrush({ pressureEnabled: !brush.pressureEnabled })
             }
-            title={
+            title={formatTooltipWithShortcut(
               brush.pressureEnabled
                 ? '筆圧連動: ON（スタイラスペンでペン・水彩・油彩の太さと濃さに適用）'
-                : '筆圧連動: OFF（固定サイズ・濃さで描画）'
-            }
+                : '筆圧連動: OFF（固定サイズ・濃さで描画）',
+              shortcuts.togglePressure
+            )}
             aria-label="筆圧連動切替"
             aria-pressed={brush.pressureEnabled}
             className={`hidden h-9 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors sm:flex xl:h-8.5 whitespace-nowrap ${
@@ -594,7 +613,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             type="button"
             onClick={onUndo}
             disabled={!canUndo}
-            title="元に戻す (Ctrl/Cmd + Z)"
+            title={formatTooltipWithShortcut('元に戻す', shortcuts.undo)}
             aria-label="元に戻す"
             className="flex h-8 w-8 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
@@ -604,7 +623,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             type="button"
             onClick={onRedo}
             disabled={!canRedo}
-            title="やり直す (Ctrl/Cmd + Y)"
+            title={formatTooltipWithShortcut('やり直す', shortcuts.redo)}
             aria-label="やり直す"
             className="flex h-8 w-8 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
@@ -626,7 +645,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             <button
               type="button"
               onClick={() => onChangeGrid({ visible: !grid.visible })}
-              title="補助グリッド ON/OFF (G)"
+              title={formatTooltipWithShortcut(
+                '補助グリッド ON/OFF',
+                shortcuts.toggleGrid
+              )}
               aria-label="補助グリッド切替"
               aria-pressed={grid.visible}
               className={`flex h-7 items-center gap-1 rounded-[5px] px-1.5 text-xs font-medium transition-colors sm:h-8 sm:gap-1.5 sm:px-2 xl:h-7.5 whitespace-nowrap ${
@@ -664,7 +686,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleFlipH}
-            title="全体左右反転（資料＋描画） (H)"
+            title={formatTooltipWithShortcut(
+              '全体左右反転（資料＋描画）',
+              shortcuts.toggleFlipH
+            )}
             aria-label="全体左右反転表示"
             aria-pressed={view.isFlippedH}
             className={`flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
@@ -680,7 +705,10 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleGrayscale}
-            title="グレースケール表示 (M)"
+            title={formatTooltipWithShortcut(
+              'グレースケール表示',
+              shortcuts.toggleGrayscale
+            )}
             aria-label="グレースケール表示"
             aria-pressed={view.isGrayscale}
             className={`flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
@@ -702,11 +730,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleLayout}
-            title={
+            title={formatTooltipWithShortcut(
               view.layout === 'horizontal'
                 ? '縦並び（上下）へ切替'
-                : '横並び（左右）へ切替'
-            }
+                : '横並び（左右）へ切替',
+              shortcuts.toggleLayout
+            )}
             aria-label="2画面レイアウト切替"
             className="flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#c4c4c8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap"
           >
@@ -736,7 +765,11 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               closeAllPopovers();
               setShowZoomSettings(next);
             }}
-            title={`表示倍率 ${zoomPercent}%（25%〜100% / キー: - / + / 0）`}
+            title={`表示倍率 ${zoomPercent}%（25%〜100% / キー: ${formatShortcutBinding(
+              shortcuts.zoomOut
+            )} / ${formatShortcutBinding(
+              shortcuts.zoomIn
+            )} / ${formatShortcutBinding(shortcuts.zoomReset)}）`}
             aria-label="表示倍率設定"
             aria-expanded={showZoomSettings}
             className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 sm:px-2 xl:h-8.5 whitespace-nowrap ${
@@ -761,12 +794,15 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           />
         </div>
 
-        {/* 右側：レイヤー・フォーカスモード・新規・PWAインストール・PNG保存 */}
+        {/* 右側：レイヤー・ショートカット設定・フォーカスモード・新規・PWAインストール・PNG保存 */}
         <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={onToggleLayerPanel}
-            title="レイヤーパネル表示切替"
+            title={formatTooltipWithShortcut(
+              'レイヤーパネル表示切替',
+              shortcuts.toggleLayerPanel
+            )}
             aria-label="レイヤーパネル"
             aria-pressed={isLayerPanelOpen}
             className={`flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 xl:h-8.5 whitespace-nowrap ${
@@ -786,8 +822,24 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
 
           <button
             type="button"
+            onClick={() => {
+              closeAllPopovers();
+              onOpenShortcuts();
+            }}
+            title="キーボードショートカット設定"
+            aria-label="キーボードショートカット設定"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5"
+          >
+            <Keyboard className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleFocusMode}
-            title="UIを折りたたむ / フォーカスモード (Tab)"
+            title={formatTooltipWithShortcut(
+              'UIを折りたたむ / フォーカスモード',
+              shortcuts.toggleFocusMode
+            )}
             aria-label="UIを非表示"
             className="flex h-8 w-8 items-center justify-center rounded-md text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5"
           >
@@ -1358,7 +1410,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <div className="mt-3 border-t border-white/[0.08] pt-2.5 text-[11px] leading-relaxed text-[#8e8e93]">
             資料・描画キャンバスを同時に調整します（全体表示＝100%）
             <div className="font-mono-num mt-1 text-[10px] text-[#7c7c82]">
-              ショートカット: - 縮小 / + 拡大 / 0 全体表示
+              ショートカット: {formatShortcutBinding(shortcuts.zoomOut)} 縮小 /{' '}
+              {formatShortcutBinding(shortcuts.zoomIn)} 拡大 /{' '}
+              {formatShortcutBinding(shortcuts.zoomReset)} 全体表示
             </div>
           </div>
         </div>

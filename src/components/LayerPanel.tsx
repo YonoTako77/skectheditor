@@ -17,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { CanvasRefs, CanvasSize, LayerMeta } from '../types/app';
+import { useShortcutConfig } from '../hooks/useShortcutConfig';
+import { formatShortcutBinding } from '../utils/shortcuts';
 
 const THUMB_CSS_SIZE = 44;
 const THUMB_PIXEL_SIZE = 88; // 2x Retina解像度
@@ -355,6 +357,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
   onMergeDown,
   onClose,
 }) => {
+  const shortcuts = useShortcutConfig();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
 
@@ -596,7 +599,9 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
           </span>
         </div>
         <div className="mt-1 flex items-center justify-between text-[10px] text-[#78787f]">
-          <span>UI切替: Tab</span>
+          <span>
+            UI切替: {formatShortcutBinding(shortcuts.toggleFocusMode)}
+          </span>
           <span>貼付: Ctrl/Cmd+V</span>
         </div>
       </div>

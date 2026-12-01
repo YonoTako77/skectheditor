@@ -16,6 +16,8 @@ import {
   ViewConfig,
 } from '../types/app';
 import { useCanvasDrawing } from '../hooks/useCanvasDrawing';
+import { useShortcutConfig } from '../hooks/useShortcutConfig';
+import { formatTooltipWithShortcut } from '../utils/shortcuts';
 import { GridOverlay } from './GridOverlay';
 
 interface LayerCanvasProps {
@@ -85,6 +87,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   const eyedropperLoupeRef = useRef<HTMLDivElement | null>(null);
   const [hiddenNotice, setHiddenNotice] = useState(false);
   const noticeTimerRef = useRef<number | null>(null);
+  const shortcuts = useShortcutConfig();
 
   const activeLayer = layers.find((l) => l.id === activeLayerId);
   const isActiveLayerVisible = Boolean(activeLayer?.visible);
@@ -155,7 +158,10 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
           <button
             type="button"
             onClick={onToggleDrawingFlipH}
-            title="描画キャンバスのみ左右反転 (Shift + H)"
+            title={formatTooltipWithShortcut(
+              '描画キャンバスのみ左右反転',
+              shortcuts.toggleDrawingFlipH
+            )}
             aria-label="描画キャンバスのみ左右反転"
             aria-pressed={view.isDrawingFlippedH}
             className={`flex h-9 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium backdrop-blur-md transition-colors whitespace-nowrap ${

@@ -48,13 +48,17 @@ import {
 } from './utils/workspaceStorage';
 import { useHistory } from './hooks/useHistory';
 import { useShortcuts } from './hooks/useShortcuts';
+import { useShortcutConfig } from './hooks/useShortcutConfig';
+import { studyTimerActions } from './hooks/useStudyTimer';
 import { useOnlineStatus } from './hooks/usePWAInstall';
+import { formatTooltipWithShortcut } from './utils/shortcuts';
 import { ReferencePane } from './components/ReferencePane';
 import { DrawingPane } from './components/DrawingPane';
 import { FloatingToolbar } from './components/FloatingToolbar';
 import { LayerPanel } from './components/LayerPanel';
 import { ResizeConfirmModal } from './components/ResizeConfirmModal';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
+import { ShortcutModal } from './components/ShortcutModal';
 import { StudyTimerOverlay } from './components/StudyTimer';
 
 const AUTO_SAVE_DEBOUNCE_MS = 850;
@@ -248,6 +252,8 @@ export default function App() {
     null
   );
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isShortcutModalOpen, setIsShortcutModalOpen] = useState(false);
+  const shortcuts = useShortcutConfig();
   const [restoreRevision, setRestoreRevision] = useState(0);
   const [thumbnailVersions, setThumbnailVersions] = useState<
     Record<string, number>
@@ -1331,12 +1337,16 @@ export default function App() {
 
   // キーボードショートカット登録
   useShortcuts({
-    disabled: Boolean(pendingLoad) || isResetModalOpen,
+    disabled: Boolean(pendingLoad) || isResetModalOpen || isShortcutModalOpen,
     onSelectPen: () => handleChangeBrush({ tool: 'pen' }),
     onSelectWatercolor: () => handleChangeBrush({ tool: 'watercolor' }),
     onSelectOil: () => handleChangeBrush({ tool: 'oil' }),
     onSelectEraser: () => handleChangeBrush({ tool: 'eraser' }),
     onSelectEyedropper: () => handleChangeBrush({ tool: 'eyedropper' }),
+    onTogglePressure: () =>
+      handleChangeBrush({
+        pressureEnabled: !latestStateRef.current.brush.pressureEnabled,
+      }),
     onToggleGrid: () =>
       setState((prev) => ({
         ...prev,
@@ -1345,7 +1355,10 @@ export default function App() {
     onToggleFlipH: handleToggleFlipH,
     onToggleDrawingFlipH: handleToggleDrawingFlipH,
     onToggleGrayscale: handleToggleGrayscale,
+    onToggleLayout: handleToggleLayout,
     onToggleFocusMode: handleToggleFocusMode,
+    onToggleLayerPanel: () => setIsLayerPanelOpen((prev) => !prev),
+    onToggleTimer: studyTimerActions.toggle,
     onUndo: handleUndo,
     onRedo: handleRedo,
     onAdjustBrushSize: handleAdjustBrushSize,
@@ -1383,6 +1396,7 @@ export default function App() {
           onRedo={handleRedo}
           onExportPng={handleExportPng}
           onRequestResetWorkspace={() => setIsResetModalOpen(true)}
+          onOpenShortcuts={() => setIsShortcutModalOpen(true)}
         />
       )}
 
@@ -1449,7 +1463,10 @@ export default function App() {
         <button
           type="button"
           onClick={handleToggleFocusMode}
-          title="UIを表示する (Tab)"
+          title={formatTooltipWithShortcut(
+            'UIを表示する',
+            shortcuts.toggleFocusMode
+          )}
           aria-label="UIを表示する"
           className="fixed top-3 right-3 z-40 flex h-10 items-center gap-1.5 rounded-lg border border-white/14 bg-[#252527]/85 px-3 text-xs font-medium text-[#e5e5e5] shadow-lg backdrop-blur-md transition-colors hover:bg-[#323236]"
         >
@@ -1499,6 +1516,12 @@ export default function App() {
         hasReference={Boolean(state.reference.url)}
         onConfirm={handleConfirmResetWorkspace}
         onCancel={() => setIsResetModalOpen(false)}
+      />
+
+      {/* キーボードショートカット設定モーダル */}
+      <ShortcutModal
+        open={isShortcutModalOpen}
+        onClose={() => setIsShortcutModalOpen(false)}
       />
     </div>
   );
