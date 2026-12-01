@@ -116,3 +116,25 @@ input[type='range'].studio-slider::-moz-range-thumb {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* Focus mode: edge-to-edge canvas fit respecting notched device safe areas */
+.safe-area-inset {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.focus-corner-tr {
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  right: calc(env(safe-area-inset-right, 0px) + 6px);
+}
+
+.focus-corner-tl {
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  left: calc(env(safe-area-inset-left, 0px) + 6px);
+}
+
+.focus-top-center {
+  top: calc(env(safe-area-inset-top, 0px) + 6px);
+}

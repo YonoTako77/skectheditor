@@ -1838,14 +1838,22 @@ export default function App() {
       )}
 
       {/* メイン領域：2ペインワークスペース + レイヤーパネル */}
-      <div className="relative isolate z-0 flex min-h-0 flex-1 overflow-hidden">
+      <div
+        className={`relative isolate z-0 flex min-h-0 flex-1 overflow-hidden ${
+          state.view.isUiHidden ? 'safe-area-inset' : ''
+        }`}
+      >
         <main
           className={`grid min-h-0 min-w-0 flex-1 ${
             state.view.isReferenceHidden
               ? 'grid-cols-1 grid-rows-1'
               : state.view.layout === 'horizontal'
-                ? 'grid-cols-2 grid-rows-1 divide-x divide-white/[0.06]'
-                : 'grid-cols-1 grid-rows-2 divide-y divide-white/[0.06]'
+                ? state.view.isUiHidden
+                  ? 'grid-cols-2 grid-rows-1 divide-x divide-white/[0.1]'
+                  : 'grid-cols-2 grid-rows-1 divide-x divide-white/[0.06]'
+                : state.view.isUiHidden
+                  ? 'grid-cols-1 grid-rows-2 divide-y divide-white/[0.1]'
+                  : 'grid-cols-1 grid-rows-2 divide-y divide-white/[0.06]'
           }`}
         >
           {!state.view.isReferenceHidden && (
@@ -1915,7 +1923,7 @@ export default function App() {
         )}
       </div>
 
-      {/* フォーカスモード時のUI復帰ボタン（タブレット・マウス両対応） */}
+      {/* フォーカスモード時のUI復帰ボタン（A案：極小アイコンボタン＋半透明待機） */}
       {state.view.isUiHidden && (
         <button
           type="button"
@@ -1925,10 +1933,9 @@ export default function App() {
             shortcuts.toggleFocusMode
           )}
           aria-label="UIを表示する"
-          className="fixed top-3 right-3 z-40 flex h-10 items-center gap-1.5 rounded-lg border border-white/14 bg-[#252527]/85 px-3 text-xs font-medium text-[#e5e5e5] shadow-lg backdrop-blur-md transition-colors hover:bg-[#323236]"
+          className="focus-corner-tr fixed z-40 flex h-8 w-8 items-center justify-center rounded-md border border-white/14 bg-[#252527]/85 text-[#4f8ef7] opacity-45 shadow-md backdrop-blur-md transition-[opacity,background-color,color] duration-150 hover:bg-[#323236] hover:text-[#7db2ff] hover:opacity-100 focus-visible:opacity-100 active:opacity-100"
         >
-          <Eye className="h-4 w-4 text-[#4f8ef7]" />
-          <span>UI表示</span>
+          <Eye className="h-3.5 w-3.5" />
         </button>
       )}
 

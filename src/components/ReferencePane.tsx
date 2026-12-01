@@ -1003,7 +1003,9 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       onPointerUp={handleSectionPointerUp}
       onPointerCancel={handleSectionPointerUp}
       onLostPointerCapture={handleSectionLostPointerCapture}
-      className={`group relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden p-3 sm:p-4 ${sectionCursorClass}`}
+      className={`group relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden ${
+        view.isUiHidden ? 'p-0' : 'p-3 sm:p-4'
+      } ${sectionCursorClass}`}
     >
       <input
         ref={fileInputRef}
@@ -1028,13 +1030,17 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
               ? (e) => e.preventDefault()
               : undefined
           }
-          className={`stage-frame overflow-hidden rounded-[3px] transition-shadow duration-150 ${stageCursorClass} ${
+          className={`stage-frame overflow-hidden transition-shadow duration-150 ${
+            view.isUiHidden ? 'rounded-none' : 'rounded-[3px]'
+          } ${stageCursorClass} ${
             isDragging
               ? 'ring-2 ring-[#4f8ef7] ring-offset-2 ring-offset-[#1e1e1e]'
               : canTransformReference
                 ? 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-2 ring-[#4f8ef7]/85'
                 : reference.url
-                  ? 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08]'
+                  ? view.isUiHidden
+                    ? 'bg-[#141416]'
+                    : 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08]'
                   : 'border border-dashed border-white/18 bg-[#242426]'
           }`}
         >

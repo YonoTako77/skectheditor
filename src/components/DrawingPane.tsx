@@ -463,7 +463,9 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
       onPointerUp={handleSectionPointerUp}
       onPointerCancel={handleSectionPointerUp}
       onLostPointerCapture={handleSectionLostPointerCapture}
-      className={`relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden p-3 sm:p-4 ${sectionCursorClass}`}
+      className={`relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden ${
+        view.isUiHidden ? 'p-0' : 'p-3 sm:p-4'
+      } ${sectionCursorClass}`}
     >
       {/* 描画キャンバス専用の表示補助（拡大中の移動・回転・独立左右反転 / 非回転・描画イベント外に配置） */}
       {!view.isUiHidden && (
@@ -676,7 +678,11 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
           onLostPointerCapture={handleLostPointerCapture}
           onPointerLeave={handlePointerLeave}
           onContextMenu={(e) => e.preventDefault()}
-          className={`stage-frame touch-none overflow-hidden rounded-[3px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.48)] ring-1 ring-black/20 ${stageCursorClass}`}
+          className={`stage-frame touch-none overflow-hidden bg-white ${
+            view.isUiHidden
+              ? 'rounded-none'
+              : 'rounded-[3px] shadow-[0_12px_40px_rgba(0,0,0,0.48)] ring-1 ring-black/20'
+          } ${stageCursorClass}`}
         >
           {/* レイヤー重ね合わせ＆左右反転・グレースケール同期ラッパー */}
           <div

@@ -336,24 +336,24 @@ export const StudyTimerOverlay: React.FC<StudyTimerOverlayProps> = React.memo(
 
     return (
       <>
-        {/* フォーカスモード時の動作中極小バッジ（左上：UI表示ボタンと干渉しない位置） */}
+        {/* フォーカスモード時の動作中極小バッジ（左上：UI復帰ボタンと高さ・端寄せを統一） */}
         {showFocusBadge && (
           <div
             aria-label="動作中タイマー"
-            className={`fixed top-3 left-3 z-40 flex h-9 items-center gap-1.5 rounded-lg border px-2.5 shadow-lg backdrop-blur-md transition-colors ${
+            className={`focus-corner-tl fixed z-40 flex h-8 items-center gap-1 rounded-md border px-2 shadow-md backdrop-blur-md transition-[opacity,background-color,border-color,color] duration-150 ${
               timer.isFinished || timer.isWarning
-                ? 'border-amber-400/45 bg-[#252527]/90 text-amber-300'
-                : 'border-white/14 bg-[#252527]/82 text-[#e5e5e5]'
+                ? 'border-amber-400/50 bg-[#252527]/92 text-amber-300 opacity-100'
+                : 'border-white/14 bg-[#252527]/85 text-[#e5e5e5] opacity-55 hover:opacity-100 focus-within:opacity-100'
             }`}
           >
             <Timer
-              className={`h-3.5 w-3.5 ${
+              className={`h-3 w-3 shrink-0 ${
                 timer.isFinished || timer.isWarning
                   ? 'text-amber-300'
                   : 'text-[#4f8ef7]'
               }`}
             />
-            <span className="font-mono-num text-xs font-medium">
+            <span className="font-mono-num text-[11px] font-medium">
               {formatted}
             </span>
             <button
@@ -377,12 +377,12 @@ export const StudyTimerOverlay: React.FC<StudyTimerOverlayProps> = React.memo(
                     ? 'タイマーをもう一度開始'
                     : 'タイマーを再開'
               }
-              className="ml-0.5 flex h-6 w-6 items-center justify-center rounded-md text-[#c4c4c8] transition-colors hover:bg-white/12 hover:text-white"
+              className="flex h-5 w-5 items-center justify-center rounded text-[#c4c4c8] transition-colors hover:bg-white/12 hover:text-white"
             >
               {timer.isRunning ? (
-                <Pause className="h-3 w-3" />
+                <Pause className="h-2.5 w-2.5" />
               ) : (
-                <Play className="h-3 w-3" />
+                <Play className="h-2.5 w-2.5" />
               )}
             </button>
           </div>
@@ -394,7 +394,7 @@ export const StudyTimerOverlay: React.FC<StudyTimerOverlayProps> = React.memo(
             role="status"
             aria-live="polite"
             className={`fixed left-1/2 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-[#252527]/95 px-3 py-2 text-xs text-[#f4f4f6] shadow-2xl backdrop-blur-md whitespace-nowrap ${
-              isUiHidden ? 'top-3' : 'top-[96px] xl:top-[64px]'
+              isUiHidden ? 'focus-top-center' : 'top-[96px] xl:top-[64px]'
             }`}
           >
             <Bell className="h-3.5 w-3.5 shrink-0 text-amber-300" />
