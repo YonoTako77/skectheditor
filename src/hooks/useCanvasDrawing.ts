@@ -40,6 +40,7 @@ interface UseCanvasDrawingOptions {
   canvasRefs: MutableRefObject<CanvasRefs>;
   strokeBufferCanvasRef: MutableRefObject<HTMLCanvasElement | null>;
   stageRef: MutableRefObject<HTMLDivElement | null>;
+  overlayContainerRef?: MutableRefObject<HTMLElement | null>;
   cursorRingRef: MutableRefObject<HTMLDivElement | null>;
   eyedropperLoupeRef?: MutableRefObject<HTMLDivElement | null>;
   canvasSize: CanvasSize;
@@ -49,6 +50,7 @@ interface UseCanvasDrawingOptions {
   isActiveLayerVisible: boolean;
   brush: BrushConfig;
   isFlippedH: boolean;
+  rotationDeg?: number;
   isGrayscale: boolean;
   onStrokeComplete: (entry: HistoryEntry) => void;
   onPickColor: (hex: string, commit: boolean) => void;
@@ -59,6 +61,7 @@ export function useCanvasDrawing({
   canvasRefs,
   strokeBufferCanvasRef,
   stageRef,
+  overlayContainerRef,
   cursorRingRef,
   eyedropperLoupeRef,
   canvasSize,
@@ -68,6 +71,7 @@ export function useCanvasDrawing({
   isActiveLayerVisible,
   brush,
   isFlippedH,
+  rotationDeg = 0,
   isGrayscale,
   onStrokeComplete,
   onPickColor,
@@ -88,6 +92,7 @@ export function useCanvasDrawing({
   const activeStrokeOilCanvasTextureRef = useRef<boolean>(true);
   const activeStrokeUsesBufferRef = useRef<boolean>(false);
   const strokeFlippedHRef = useRef<boolean>(isFlippedH);
+  const strokeRotationDegRef = useRef<number>(rotationDeg);
   const beforeImageDataRef = useRef<ImageData | null>(null);
   const lastPointRef = useRef<Point | null>(null);
   const lastMidPointRef = useRef<Point | null>(null);
@@ -102,19 +107,39 @@ export function useCanvasDrawing({
       if (!stage) return null;
 
       const rect = stage.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
+      const cssW = stage.offsetWidth || rect.width;
+      const cssH = stage.offsetHeight || rect.height;
+      if (cssW <= 0 || cssH <= 0) return null;
 
-      const scaleX = width / rect.width;
-      const scaleY = height / rect.height;
+      let localX: number;
+      let localY: number;
 
-      const rawX = (clientX - rect.left) * scaleX;
-      const y = (clientY - rect.top) * scaleY;
+      if (rotationDeg === 0) {
+        localX = clientX - rect.left;
+        localY = clientY - rect.top;
+      } else {
+        // 回転後の外接矩形中心と未回転の論理CSS寸法から厳密な2D逆回転で算出
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = clientX - cx;
+        const dy = clientY - cy;
+        const rad = (rotationDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const rx = dx * cos + dy * sin;
+        const ry = -dx * sin + dy * cos;
+        localX = rx + cssW / 2;
+        localY = ry + cssH / 2;
+      }
+
+      const rawX = (localX / cssW) * width;
+      const y = (localY / cssH) * height;
 
       // 左右反転表示中も見た目の位置そのままに操作できるようX座標を反転補正
       const x = isFlippedH ? width - rawX : rawX;
       return { x, y };
     },
-    [isFlippedH, stageRef]
+    [isFlippedH, rotationDeg, stageRef]
   );
 
   const getCanvasPoint = useCallback(
@@ -126,15 +151,15 @@ export function useCanvasDrawing({
   const updateEyedropperLoupe = useCallback(
     (clientX: number, clientY: number, hex: string | null, visible: boolean) => {
       const loupe = eyedropperLoupeRef?.current;
-      const stage = stageRef.current;
-      if (!loupe || !stage) return;
+      const container = overlayContainerRef?.current ?? stageRef.current;
+      if (!loupe || !container) return;
 
       if (!visible || !hex) {
         loupe.style.opacity = '0';
         return;
       }
 
-      const rect = stage.getBoundingClientRect();
+      const rect = container.getBoundingClientRect();
       const relX = Math.max(48, Math.min(rect.width - 48, clientX - rect.left));
       const rawRelY = clientY - rect.top;
       const offsetY = rawRelY > 56 ? rawRelY - 46 : rawRelY + 26;
@@ -147,14 +172,15 @@ export function useCanvasDrawing({
       if (swatch) swatch.style.backgroundColor = hex;
       if (label) label.textContent = hex.toUpperCase();
     },
-    [eyedropperLoupeRef, stageRef]
+    [eyedropperLoupeRef, overlayContainerRef, stageRef]
   );
 
   const updateCursorPreview = useCallback(
     (clientX: number, clientY: number, visible: boolean) => {
       const ring = cursorRingRef.current;
       const stage = stageRef.current;
-      if (!ring || !stage) return;
+      const container = overlayContainerRef?.current ?? stage;
+      if (!ring || !stage || !container) return;
 
       if (!visible || brush.tool === 'eyedropper') {
         ring.style.opacity = '0';
@@ -162,16 +188,17 @@ export function useCanvasDrawing({
       }
 
       const activeCanvas = canvasRefs.current.layerCanvases.get(activeLayerId);
-      const rect = stage.getBoundingClientRect();
-      if (!activeCanvas || rect.width <= 0) {
+      const cssW = stage.offsetWidth || stage.getBoundingClientRect().width;
+      if (!activeCanvas || cssW <= 0) {
         ring.style.opacity = '0';
         return;
       }
 
-      const displayScale = rect.width / activeCanvas.width;
+      const containerRect = container.getBoundingClientRect();
+      const displayScale = cssW / activeCanvas.width;
       const diameter = Math.max(4, brush.size * displayScale);
-      const relX = clientX - rect.left;
-      const relY = clientY - rect.top;
+      const relX = clientX - containerRect.left;
+      const relY = clientY - containerRect.top;
 
       ring.style.opacity = '1';
       ring.style.width = `${diameter}px`;
@@ -180,7 +207,15 @@ export function useCanvasDrawing({
         relY - diameter / 2
       }px, 0)`;
     },
-    [activeLayerId, brush.size, brush.tool, canvasRefs, cursorRingRef, stageRef]
+    [
+      activeLayerId,
+      brush.size,
+      brush.tool,
+      canvasRefs,
+      cursorRingRef,
+      overlayContainerRef,
+      stageRef,
+    ]
   );
 
   const sampleAtClientPoint = useCallback(
@@ -586,6 +621,7 @@ export function useCanvasDrawing({
       activeStrokeOilCanvasTextureRef.current = brush.oilCanvasTexture;
       activeStrokeUsesBufferRef.current = Boolean(useBuffer && bufferCtx);
       strokeFlippedHRef.current = isFlippedH;
+      strokeRotationDegRef.current = rotationDeg;
 
       const beforeData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       beforeImageDataRef.current = beforeData;
@@ -680,6 +716,7 @@ export function useCanvasDrawing({
       isFlippedH,
       onHiddenLayerDrawAttempt,
       resolveStrokeDynamics,
+      rotationDeg,
       sampleAtClientPoint,
       strokeBufferCanvasRef,
       updateCursorPreview,
@@ -726,9 +763,13 @@ export function useCanvasDrawing({
 
       e.preventDefault();
 
-      // ストローク途中で左右反転が切り替わった場合、反転前後の座標を直線で結ばないよう補間点をリセット
-      if (strokeFlippedHRef.current !== isFlippedH) {
+      // ストローク途中で左右反転または回転角が切り替わった場合、変換前後の座標を直線で結ばないよう補間点をリセット
+      if (
+        strokeFlippedHRef.current !== isFlippedH ||
+        strokeRotationDegRef.current !== rotationDeg
+      ) {
         strokeFlippedHRef.current = isFlippedH;
+        strokeRotationDegRef.current = rotationDeg;
         lastPointRef.current = null;
         lastMidPointRef.current = null;
         if (oilStateRef.current) {
@@ -908,6 +949,7 @@ export function useCanvasDrawing({
       getCanvasPoint,
       isFlippedH,
       resolveStrokeDynamics,
+      rotationDeg,
       sampleAtClientPoint,
       strokeBufferCanvasRef,
       updateCursorPreview,

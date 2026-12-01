@@ -5,6 +5,7 @@ import { CanvasSize, PendingReferenceLoad } from '../types/app';
 interface ResizeConfirmModalProps {
   pending: PendingReferenceLoad | null;
   currentSize: CanvasSize;
+  onKeepCanvasSize: () => void;
   onKeepAndResize: () => void;
   onClearAndResize: () => void;
   onCancel: () => void;
@@ -13,11 +14,16 @@ interface ResizeConfirmModalProps {
 export const ResizeConfirmModal: React.FC<ResizeConfirmModalProps> = ({
   pending,
   currentSize,
+  onKeepCanvasSize,
   onKeepAndResize,
   onClearAndResize,
   onCancel,
 }) => {
   if (!pending) return null;
+
+  const dimensionsChanged =
+    pending.nextCanvasSize.width !== currentSize.width ||
+    pending.nextCanvasSize.height !== currentSize.height;
 
   return (
     <div
@@ -45,32 +51,57 @@ export const ResizeConfirmModal: React.FC<ResizeConfirmModalProps> = ({
         </div>
 
         <p className="mt-3 text-xs leading-relaxed text-[#b4b4b8]">
-          キャンバスに描画中のデータがあります。資料画像の比率に合わせてキャンバス解像度を同期します。処理方法を選択してください。
+          {pending.hasDrawing
+            ? 'キャンバスに描画中のデータがあります。現在のキャンバスサイズを維持したまま資料だけ読み込むか、資料画像の比率へ合わせるかを選択してください。'
+            : '現在のキャンバスサイズ（カスタム設定）と新しい資料画像の比率が異なります。処理方法を選択してください。'}
         </p>
 
-        <div className="mt-4 flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#1e1e1e] px-3.5 py-2.5 text-xs">
-          <span className="text-[#9e9e9e]">解像度の変更</span>
-          <span className="font-mono-num text-[#e5e5e5]">
-            {currentSize.width} × {currentSize.height} →{' '}
-            {pending.nextCanvasSize.width} × {pending.nextCanvasSize.height} px
-          </span>
+        <div className="mt-4 space-y-1.5 rounded-lg border border-white/[0.08] bg-[#1e1e1e] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[#9e9e9e]">現在のキャンバス</span>
+            <span className="font-mono-num text-[#e5e5e5]">
+              {currentSize.width} × {currentSize.height} px
+            </span>
+          </div>
+          {dimensionsChanged && (
+            <div className="flex items-center justify-between">
+              <span className="text-[#9e9e9e]">資料画像の推奨サイズ</span>
+              <span className="font-mono-num text-[#a8c7fa]">
+                {pending.nextCanvasSize.width} × {pending.nextCanvasSize.height}{' '}
+                px
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="mt-5 flex flex-col gap-2">
           <button
             type="button"
-            onClick={onKeepAndResize}
+            onClick={onKeepCanvasSize}
             className="w-full rounded-lg bg-[#4f8ef7] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#3b7de8]"
           >
-            描画内容を保持してリサイズ
+            現在のキャンバスサイズを維持して資料のみ読み込み
           </button>
-          <button
-            type="button"
-            onClick={onClearAndResize}
-            className="w-full rounded-lg border border-red-500/30 bg-red-500/12 px-4 py-2.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
-          >
-            キャンバスを初期化して読み込み
-          </button>
+          {dimensionsChanged && (
+            <button
+              type="button"
+              onClick={onKeepAndResize}
+              className="w-full rounded-lg border border-white/14 bg-[#2e2e32] px-4 py-2.5 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-[#3a3a40]"
+            >
+              {pending.hasDrawing
+                ? '描画内容を保持して資料サイズへ合わせる'
+                : '資料の比率に合わせてサイズを変更'}
+            </button>
+          )}
+          {pending.hasDrawing && (
+            <button
+              type="button"
+              onClick={onClearAndResize}
+              className="w-full rounded-lg border border-red-500/30 bg-red-500/12 px-4 py-2.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+            >
+              キャンバスを初期化して資料サイズへ合わせる
+            </button>
+          )}
           <button
             type="button"
             onClick={onCancel}

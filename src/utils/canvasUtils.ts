@@ -6,11 +6,34 @@ import {
   ViewConfig,
 } from '../types/app';
 import { drawGridForExport } from './gridRenderer';
+import {
+  clampReferenceTransform,
+  getNormalizedContainRect,
+} from './referenceTransform';
 
+export const MIN_CANVAS_SIDE = 256;
 export const MAX_CANVAS_SIDE = 2000;
 export const MAX_SIDE_BY_SIDE_WIDTH = 4000;
 export const SIDE_BY_SIDE_DIVIDER_PX = 2;
 const MIN_CANVAS_LONG_SIDE = 1000;
+
+export function clampCanvasDimension(value: number): number {
+  if (!Number.isFinite(value)) return MIN_CANVAS_SIDE;
+  return Math.max(MIN_CANVAS_SIDE, Math.min(MAX_CANVAS_SIDE, Math.round(value)));
+}
+
+export function createCustomCanvasSize(
+  width: number,
+  height: number
+): CanvasSize {
+  const safeWidth = clampCanvasDimension(width);
+  const safeHeight = clampCanvasDimension(height);
+  return {
+    width: safeWidth,
+    height: safeHeight,
+    aspectRatio: safeWidth / safeHeight,
+  };
+}
 
 /**
  * 資料画像の自然解像度から、アスペクト比を維持しつつ
@@ -107,11 +130,14 @@ export function snapshotLayerCanvases(
 }
 
 /**
- * 退避しておいた各レイヤーの描画内容を、リサイズ後のCanvasへアスペクト比維持（中央配置）で再描画する。
+ * 退避しておいた各レイヤーの描画内容を、リサイズ後のCanvasへ再描画する。
+ * - 'fit': アスペクト比を維持して新サイズ全体へフィット（拡大縮小）
+ * - 'crop': 元のピクセルサイズ（線の太さ）を維持し、中央基準で余白の増減・切り抜き
  */
 export function restoreLayerSnapshots(
   snapshots: Map<string, HTMLCanvasElement>,
-  layerCanvases: Map<string, HTMLCanvasElement>
+  layerCanvases: Map<string, HTMLCanvasElement>,
+  mode: 'fit' | 'crop' = 'fit'
 ): void {
   for (const [id, snapshot] of snapshots.entries()) {
     const target = layerCanvases.get(id);
@@ -121,20 +147,26 @@ export function restoreLayerSnapshots(
 
     ctx.clearRect(0, 0, target.width, target.height);
 
-    // 歪みを防ぐため contain フィットで中央に転写
-    const scale = Math.min(
-      target.width / snapshot.width,
-      target.height / snapshot.height
-    );
-    const drawW = snapshot.width * scale;
-    const drawH = snapshot.height * scale;
-    const offsetX = (target.width - drawW) / 2;
-    const offsetY = (target.height - drawH) / 2;
-
     ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(snapshot, offsetX, offsetY, drawW, drawH);
+    if (mode === 'crop') {
+      const offsetX = Math.round((target.width - snapshot.width) / 2);
+      const offsetY = Math.round((target.height - snapshot.height) / 2);
+      ctx.drawImage(snapshot, offsetX, offsetY);
+    } else {
+      // 歪みを防ぐため contain フィットで中央に転写
+      const scale = Math.min(
+        target.width / snapshot.width,
+        target.height / snapshot.height
+      );
+      const drawW = snapshot.width * scale;
+      const drawH = snapshot.height * scale;
+      const offsetX = (target.width - drawW) / 2;
+      const offsetY = (target.height - drawH) / 2;
+
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(snapshot, offsetX, offsetY, drawW, drawH);
+    }
     ctx.restore();
   }
 }
@@ -345,14 +377,34 @@ function buildReferencePaneCanvas(
   ctx.fillStyle = '#141416';
   ctx.fillRect(0, 0, width, height);
 
+  const refTransform = clampReferenceTransform(view.referenceTransform);
+  const contain = getNormalizedContainRect(
+    refImg.naturalWidth || refImg.width,
+    refImg.naturalHeight || refImg.height,
+    width,
+    height
+  );
+
   ctx.save();
   if (view.isFlippedH) {
     ctx.translate(width, 0);
     ctx.scale(-1, 1);
   }
+  ctx.translate(
+    width * (0.5 + refTransform.offsetX),
+    height * (0.5 + refTransform.offsetY)
+  );
+  ctx.scale(refTransform.scale, refTransform.scale);
+  ctx.translate(-width * 0.5, -height * 0.5);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(refImg, 0, 0, width, height);
+  ctx.drawImage(
+    refImg,
+    contain.x * width,
+    contain.y * height,
+    contain.w * width,
+    contain.h * height
+  );
   ctx.restore();
 
   if (view.isGrayscale) {

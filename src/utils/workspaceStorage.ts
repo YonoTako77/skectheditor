@@ -265,10 +265,12 @@ export async function loadWorkspace(): Promise<RestoredWorkspace | null> {
     return {
       meta: {
         ...rawMeta,
-        // 起動時にUI非表示で迷わないようフォーカスモードは常に解除して復帰
+        // 起動時にUIや資料欄を見失わないようフォーカスモード・資料非表示・回転角は常に初期状態へ復帰
         view: {
           ...rawMeta.view,
           isUiHidden: false,
+          isReferenceHidden: false,
+          drawingRotation: 0,
         },
       },
       layerBlobs,

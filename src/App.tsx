@@ -10,6 +10,7 @@ import {
   AppState,
   BrushConfig,
   CanvasRefs,
+  CanvasResizeMode,
   DrawingToolType,
   ExportMode,
   GridConfig,
@@ -18,8 +19,13 @@ import {
   LayerMeta,
   PaintToolType,
   PendingReferenceLoad,
+  ReferenceTransform,
   ToolBrushPreset,
 } from './types/app';
+import {
+  clampReferenceTransform,
+  DEFAULT_REFERENCE_TRANSFORM,
+} from './utils/referenceTransform';
 import {
   DEFAULT_TOOL_PRESETS,
   isDrawingTool,
@@ -27,6 +33,7 @@ import {
 } from './utils/brushEngine';
 import {
   clearAllLayerCanvases,
+  createCustomCanvasSize,
   createLayerId,
   exportCompositePng,
   hasAnyDrawingContent,
@@ -58,6 +65,7 @@ import { FloatingToolbar } from './components/FloatingToolbar';
 import { LayerPanel } from './components/LayerPanel';
 import { ResizeConfirmModal } from './components/ResizeConfirmModal';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
+import { CanvasSizeModal } from './components/CanvasSizeModal';
 import { ShortcutModal } from './components/ShortcutModal';
 import { StudyTimerOverlay } from './components/StudyTimer';
 
@@ -70,6 +78,14 @@ function clampZoom(value: number): number {
   if (!Number.isFinite(value)) return MAX_CANVAS_ZOOM;
   const clamped = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, value));
   return Math.round(clamped * 100) / 100;
+}
+
+function normalizeDrawingRotation(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  let normalized = Math.round(deg) % 360;
+  if (normalized > 180) normalized -= 360;
+  if (normalized < -180) normalized += 360;
+  return normalized === 0 ? 0 : normalized;
 }
 
 interface InternalAppState extends AppState {
@@ -148,8 +164,11 @@ function createInitialState(): InternalAppState {
       zoom: 1,
       isFlippedH: false,
       isDrawingFlippedH: false,
+      drawingRotation: 0,
       isGrayscale: false,
       isUiHidden: false,
+      isReferenceHidden: false,
+      referenceTransform: { ...DEFAULT_REFERENCE_TRANSFORM },
     },
     canUndo: false,
     canRedo: false,
@@ -252,6 +271,9 @@ export default function App() {
     null
   );
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isCanvasSizeModalOpen, setIsCanvasSizeModalOpen] = useState(false);
+  const [canvasSizeModalHasDrawing, setCanvasSizeModalHasDrawing] =
+    useState(false);
   const [isShortcutModalOpen, setIsShortcutModalOpen] = useState(false);
   const shortcuts = useShortcutConfig();
   const [restoreRevision, setRestoreRevision] = useState(0);
@@ -276,10 +298,11 @@ export default function App() {
     redoStack: [],
   });
 
-  const pendingRestoreSnapshotsRef = useRef<Map<
-    string,
-    HTMLCanvasElement
-  > | null>(null);
+  const pendingRestoreSnapshotsRef = useRef<{
+    snapshots: Map<string, HTMLCanvasElement>;
+    mode: 'fit' | 'crop';
+  } | null>(null);
+  const isCustomCanvasSizeRef = useRef<boolean>(false);
   const layerCounterRef = useRef<number>(1);
   const currentRefUrlRef = useRef<string | null>(null);
   const currentRefBlobRef = useRef<Blob | null>(null);
@@ -378,6 +401,8 @@ export default function App() {
           view: {
             ...snapshot.view,
             isUiHidden: false,
+            isReferenceHidden: false,
+            drawingRotation: 0,
           },
           referenceMeta: snapshot.reference.url
             ? {
@@ -485,7 +510,23 @@ export default function App() {
         ? restored.meta.activeLayerId
         : restored.meta.layers[0].id;
 
-      pendingRestoreSnapshotsRef.current = decodedLayers;
+      pendingRestoreSnapshotsRef.current = {
+        snapshots: decodedLayers,
+        mode: 'fit',
+      };
+      if (restoredRefUrl && restored.meta.referenceMeta) {
+        const expected = normalizeCanvasSize(
+          restored.meta.referenceMeta.naturalWidth,
+          restored.meta.referenceMeta.naturalHeight
+        );
+        isCustomCanvasSizeRef.current =
+          expected.width !== restored.meta.canvasSize.width ||
+          expected.height !== restored.meta.canvasSize.height;
+      } else {
+        isCustomCanvasSizeRef.current =
+          restored.meta.canvasSize.width !== 1200 ||
+          restored.meta.canvasSize.height !== 900;
+      }
       skipNextMetaSaveRef.current = true;
       isHydratedRef.current = true;
 
@@ -529,6 +570,12 @@ export default function App() {
           ...restored.meta.view,
           zoom: clampZoom(restored.meta.view?.zoom ?? fallback.view.zoom),
           isUiHidden: false,
+          isReferenceHidden: false,
+          drawingRotation: 0,
+          referenceTransform:
+            restoredRefUrl && restored.meta.referenceMeta
+              ? clampReferenceTransform(restored.meta.view?.referenceTransform)
+              : { ...DEFAULT_REFERENCE_TRANSFORM },
         },
         canUndo: false,
         canRedo: false,
@@ -565,6 +612,7 @@ export default function App() {
     state.view.isFlippedH,
     state.view.isDrawingFlippedH,
     state.view.isGrayscale,
+    state.view.referenceTransform,
     scheduleWorkspaceSave,
   ]);
 
@@ -597,9 +645,13 @@ export default function App() {
 
   // Canvasリサイズ直後・起動復元直後に退避済みレイヤー画像を同期的に再描画
   useLayoutEffect(() => {
-    const snapshots = pendingRestoreSnapshotsRef.current;
-    if (!snapshots) return;
-    restoreLayerSnapshots(snapshots, canvasRefs.current.layerCanvases);
+    const pending = pendingRestoreSnapshotsRef.current;
+    if (!pending) return;
+    restoreLayerSnapshots(
+      pending.snapshots,
+      canvasRefs.current.layerCanvases,
+      pending.mode
+    );
     pendingRestoreSnapshotsRef.current = null;
   }, [state.canvasSize.width, state.canvasSize.height, restoreRevision]);
 
@@ -616,16 +668,17 @@ export default function App() {
   }, []);
 
   const commitReferenceLoad = useCallback(
-    (load: PendingReferenceLoad, mode: 'keep' | 'clear') => {
+    (load: PendingReferenceLoad, mode: 'keep-size' | 'keep' | 'clear') => {
       const currentState = latestStateRef.current;
       const dimensionsChanged =
         load.nextCanvasSize.width !== currentState.canvasSize.width ||
         load.nextCanvasSize.height !== currentState.canvasSize.height;
 
       if (mode === 'keep' && dimensionsChanged) {
-        pendingRestoreSnapshotsRef.current = snapshotLayerCanvases(
-          canvasRefs.current.layerCanvases
-        );
+        pendingRestoreSnapshotsRef.current = {
+          snapshots: snapshotLayerCanvases(canvasRefs.current.layerCanvases),
+          mode: 'fit',
+        };
         clearHistory();
         for (const layer of currentState.layers) {
           dirtyLayerIdsRef.current.add(layer.id);
@@ -640,6 +693,14 @@ export default function App() {
         bumpLayerThumbnails(currentState.layers.map((l) => l.id));
       }
 
+      if (mode === 'keep-size') {
+        if (dimensionsChanged) {
+          isCustomCanvasSizeRef.current = true;
+        }
+      } else {
+        isCustomCanvasSizeRef.current = false;
+      }
+
       if (currentRefUrlRef.current && currentRefUrlRef.current !== load.url) {
         URL.revokeObjectURL(currentRefUrlRef.current);
       }
@@ -649,11 +710,17 @@ export default function App() {
 
       setState((prev) => ({
         ...prev,
-        canvasSize: load.nextCanvasSize,
+        canvasSize:
+          mode === 'keep-size' ? prev.canvasSize : load.nextCanvasSize,
         reference: {
           url: load.url,
           naturalWidth: load.naturalWidth,
           naturalHeight: load.naturalHeight,
+        },
+        view: {
+          ...prev.view,
+          isReferenceHidden: false,
+          referenceTransform: { ...DEFAULT_REFERENCE_TRANSFORM },
         },
       }));
       scheduleWorkspaceSave();
@@ -669,15 +736,27 @@ export default function App() {
       try {
         const { width, height } = await loadImageDimensions(objectUrl);
         const nextCanvasSize = normalizeCanvasSize(width, height);
+        const hasDrawing = hasAnyDrawingContent(
+          canvasRefs.current.layerCanvases
+        );
+        const currentSize = latestStateRef.current.canvasSize;
+        const dimensionsChanged =
+          nextCanvasSize.width !== currentSize.width ||
+          nextCanvasSize.height !== currentSize.height;
+
         const load: PendingReferenceLoad = {
           url: objectUrl,
           blob: file,
           naturalWidth: width,
           naturalHeight: height,
           nextCanvasSize,
+          hasDrawing,
         };
 
-        if (hasAnyDrawingContent(canvasRefs.current.layerCanvases)) {
+        if (
+          hasDrawing ||
+          (isCustomCanvasSizeRef.current && dimensionsChanged)
+        ) {
           setPendingLoad((prevPending) => {
             if (prevPending) {
               URL.revokeObjectURL(prevPending.url);
@@ -707,6 +786,10 @@ export default function App() {
         url: null,
         naturalWidth: 0,
         naturalHeight: 0,
+      },
+      view: {
+        ...prev.view,
+        referenceTransform: { ...DEFAULT_REFERENCE_TRANSFORM },
       },
     }));
     scheduleWorkspaceSave();
@@ -819,11 +902,24 @@ export default function App() {
   );
 
   const handleToggleLayout = useCallback(() => {
+    setState((prev) => {
+      if (prev.view.isReferenceHidden) return prev;
+      return {
+        ...prev,
+        view: {
+          ...prev.view,
+          layout: prev.view.layout === 'horizontal' ? 'vertical' : 'horizontal',
+        },
+      };
+    });
+  }, []);
+
+  const handleToggleReferencePane = useCallback(() => {
     setState((prev) => ({
       ...prev,
       view: {
         ...prev.view,
-        layout: prev.view.layout === 'horizontal' ? 'vertical' : 'horizontal',
+        isReferenceHidden: !prev.view.isReferenceHidden,
       },
     }));
   }, []);
@@ -868,6 +964,30 @@ export default function App() {
     handleChangeZoom(MAX_CANVAS_ZOOM);
   }, [handleChangeZoom]);
 
+  const handleChangeReferenceTransform = useCallback(
+    (nextTransform: ReferenceTransform) => {
+      const clamped = clampReferenceTransform(nextTransform);
+      setState((prev) => {
+        const cur = prev.view.referenceTransform;
+        if (
+          cur.scale === clamped.scale &&
+          cur.offsetX === clamped.offsetX &&
+          cur.offsetY === clamped.offsetY
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          view: {
+            ...prev.view,
+            referenceTransform: clamped,
+          },
+        };
+      });
+    },
+    []
+  );
+
   const handleToggleFlipH = useCallback(() => {
     setState((prev) => ({
       ...prev,
@@ -880,6 +1000,40 @@ export default function App() {
       ...prev,
       view: { ...prev.view, isDrawingFlippedH: !prev.view.isDrawingFlippedH },
     }));
+  }, []);
+
+  const handleRotateDrawingStep = useCallback((deltaDeg: number) => {
+    setState((prev) => {
+      const next = normalizeDrawingRotation(
+        prev.view.drawingRotation + deltaDeg
+      );
+      if (next === prev.view.drawingRotation) return prev;
+      return {
+        ...prev,
+        view: { ...prev.view, drawingRotation: next },
+      };
+    });
+  }, []);
+
+  const handleChangeDrawingRotation = useCallback((deg: number) => {
+    const next = normalizeDrawingRotation(deg);
+    setState((prev) => {
+      if (next === prev.view.drawingRotation) return prev;
+      return {
+        ...prev,
+        view: { ...prev.view, drawingRotation: next },
+      };
+    });
+  }, []);
+
+  const handleResetDrawingRotation = useCallback(() => {
+    setState((prev) => {
+      if (prev.view.drawingRotation === 0) return prev;
+      return {
+        ...prev,
+        view: { ...prev.view, drawingRotation: 0 },
+      };
+    });
   }, []);
 
   const handleToggleGrayscale = useCallback(() => {
@@ -1152,7 +1306,10 @@ export default function App() {
         entry.upperLayer.id,
         imageDataToOffscreenCanvas(entry.upperBefore)
       );
-      pendingRestoreSnapshotsRef.current = snapshots;
+      pendingRestoreSnapshotsRef.current = {
+        snapshots,
+        mode: 'fit',
+      };
 
       setState((prev) => {
         const lowerIdx = prev.layers.findIndex(
@@ -1257,6 +1414,7 @@ export default function App() {
     removedLayerIdsRef.current.clear();
     referenceDirtyRef.current = 'unchanged';
     pendingRestoreSnapshotsRef.current = null;
+    isCustomCanvasSizeRef.current = false;
 
     clearAllLayerCanvases(canvasRefs.current.layerCanvases);
     clearHistory();
@@ -1299,8 +1457,11 @@ export default function App() {
         zoom: 1,
         isFlippedH: false,
         isDrawingFlippedH: false,
+        drawingRotation: 0,
         isGrayscale: false,
         isUiHidden: false,
+        isReferenceHidden: false,
+        referenceTransform: { ...DEFAULT_REFERENCE_TRANSFORM },
       },
       canUndo: false,
       canRedo: false,
@@ -1311,6 +1472,65 @@ export default function App() {
       scheduleWorkspaceSave();
     });
   }, [clearHistory, scheduleWorkspaceSave]);
+
+  const handleOpenCanvasSizeModal = useCallback(() => {
+    setCanvasSizeModalHasDrawing(
+      hasAnyDrawingContent(canvasRefs.current.layerCanvases)
+    );
+    setIsCanvasSizeModalOpen(true);
+  }, []);
+
+  const handleApplyCanvasSize = useCallback(
+    (nextWidth: number, nextHeight: number, mode: CanvasResizeMode) => {
+      setIsCanvasSizeModalOpen(false);
+      const currentState = latestStateRef.current;
+      const nextCanvasSize = createCustomCanvasSize(nextWidth, nextHeight);
+      const dimensionsChanged =
+        nextCanvasSize.width !== currentState.canvasSize.width ||
+        nextCanvasSize.height !== currentState.canvasSize.height;
+
+      if (!dimensionsChanged) return;
+
+      if (mode === 'clear') {
+        clearAllLayerCanvases(canvasRefs.current.layerCanvases);
+      } else {
+        pendingRestoreSnapshotsRef.current = {
+          snapshots: snapshotLayerCanvases(canvasRefs.current.layerCanvases),
+          mode,
+        };
+      }
+
+      clearHistory();
+      for (const layer of currentState.layers) {
+        dirtyLayerIdsRef.current.add(layer.id);
+      }
+      bumpLayerThumbnails(currentState.layers.map((l) => l.id));
+
+      if (
+        currentState.reference.url &&
+        currentState.reference.naturalWidth > 0 &&
+        currentState.reference.naturalHeight > 0
+      ) {
+        const refNormalized = normalizeCanvasSize(
+          currentState.reference.naturalWidth,
+          currentState.reference.naturalHeight
+        );
+        isCustomCanvasSizeRef.current =
+          refNormalized.width !== nextCanvasSize.width ||
+          refNormalized.height !== nextCanvasSize.height;
+      } else {
+        isCustomCanvasSizeRef.current = true;
+      }
+
+      setState((prev) => ({
+        ...prev,
+        canvasSize: nextCanvasSize,
+      }));
+      setRestoreRevision((v) => v + 1);
+      scheduleWorkspaceSave();
+    },
+    [bumpLayerThumbnails, clearHistory, scheduleWorkspaceSave]
+  );
 
   const handleExportPng = useCallback(
     (mode: ExportMode) => {
@@ -1337,7 +1557,11 @@ export default function App() {
 
   // キーボードショートカット登録
   useShortcuts({
-    disabled: Boolean(pendingLoad) || isResetModalOpen || isShortcutModalOpen,
+    disabled:
+      Boolean(pendingLoad) ||
+      isResetModalOpen ||
+      isCanvasSizeModalOpen ||
+      isShortcutModalOpen,
     onSelectPen: () => handleChangeBrush({ tool: 'pen' }),
     onSelectWatercolor: () => handleChangeBrush({ tool: 'watercolor' }),
     onSelectOil: () => handleChangeBrush({ tool: 'oil' }),
@@ -1354,8 +1578,12 @@ export default function App() {
       })),
     onToggleFlipH: handleToggleFlipH,
     onToggleDrawingFlipH: handleToggleDrawingFlipH,
+    onRotateDrawingLeft: () => handleRotateDrawingStep(-15),
+    onRotateDrawingRight: () => handleRotateDrawingStep(15),
+    onResetDrawingRotation: handleResetDrawingRotation,
     onToggleGrayscale: handleToggleGrayscale,
     onToggleLayout: handleToggleLayout,
+    onToggleReferencePane: handleToggleReferencePane,
     onToggleFocusMode: handleToggleFocusMode,
     onToggleLayerPanel: () => setIsLayerPanelOpen((prev) => !prev),
     onToggleTimer: studyTimerActions.toggle,
@@ -1387,6 +1615,7 @@ export default function App() {
           onChangeGrid={handleChangeGrid}
           onChangeGridStyle={handleChangeGridStyle}
           onToggleLayout={handleToggleLayout}
+          onToggleReferencePane={handleToggleReferencePane}
           onChangeZoom={handleChangeZoom}
           onToggleFlipH={handleToggleFlipH}
           onToggleGrayscale={handleToggleGrayscale}
@@ -1395,6 +1624,7 @@ export default function App() {
           onUndo={handleUndo}
           onRedo={handleRedo}
           onExportPng={handleExportPng}
+          onOpenCanvasSize={handleOpenCanvasSizeModal}
           onRequestResetWorkspace={() => setIsResetModalOpen(true)}
           onOpenShortcuts={() => setIsShortcutModalOpen(true)}
         />
@@ -1404,25 +1634,32 @@ export default function App() {
       <div className="relative isolate z-0 flex min-h-0 flex-1 overflow-hidden">
         <main
           className={`grid min-h-0 min-w-0 flex-1 ${
-            state.view.layout === 'horizontal'
-              ? 'grid-cols-2 grid-rows-1 divide-x divide-white/[0.06]'
-              : 'grid-cols-1 grid-rows-2 divide-y divide-white/[0.06]'
+            state.view.isReferenceHidden
+              ? 'grid-cols-1 grid-rows-1'
+              : state.view.layout === 'horizontal'
+                ? 'grid-cols-2 grid-rows-1 divide-x divide-white/[0.06]'
+                : 'grid-cols-1 grid-rows-2 divide-y divide-white/[0.06]'
           }`}
         >
-          <ReferencePane
-            reference={state.reference}
-            canvasSize={state.canvasSize}
-            grid={state.grid}
-            view={state.view}
-            isEyedropperActive={state.brush.tool === 'eyedropper'}
-            onSelectFile={(file) => {
-              void handleReferenceFile(file);
-            }}
-            onClearReference={handleClearReference}
-            onPickColor={handlePickColor}
-          />
+          {!state.view.isReferenceHidden && (
+            <ReferencePane
+              key="reference-pane"
+              reference={state.reference}
+              canvasSize={state.canvasSize}
+              grid={state.grid}
+              view={state.view}
+              isEyedropperActive={state.brush.tool === 'eyedropper'}
+              onSelectFile={(file) => {
+                void handleReferenceFile(file);
+              }}
+              onClearReference={handleClearReference}
+              onPickColor={handlePickColor}
+              onChangeReferenceTransform={handleChangeReferenceTransform}
+            />
+          )}
 
           <DrawingPane
+            key="drawing-pane"
             canvasSize={state.canvasSize}
             layers={state.layers}
             activeLayerId={state.activeLayerId}
@@ -1433,6 +1670,9 @@ export default function App() {
             onStrokeComplete={handleStrokeComplete}
             onPickColor={handlePickColor}
             onToggleDrawingFlipH={handleToggleDrawingFlipH}
+            onRotateDrawingStep={handleRotateDrawingStep}
+            onChangeDrawingRotation={handleChangeDrawingRotation}
+            onResetDrawingRotation={handleResetDrawingRotation}
           />
         </main>
 
@@ -1486,10 +1726,16 @@ export default function App() {
         </div>
       )}
 
-      {/* 既存描画保護ダイアログ */}
+      {/* 既存描画・カスタムサイズ保護ダイアログ */}
       <ResizeConfirmModal
         pending={pendingLoad}
         currentSize={state.canvasSize}
+        onKeepCanvasSize={() => {
+          if (!pendingLoad) return;
+          const load = pendingLoad;
+          setPendingLoad(null);
+          commitReferenceLoad(load, 'keep-size');
+        }}
         onKeepAndResize={() => {
           if (!pendingLoad) return;
           const load = pendingLoad;
@@ -1508,6 +1754,16 @@ export default function App() {
           }
           setPendingLoad(null);
         }}
+      />
+
+      {/* キャンバスサイズ任意変更モーダル */}
+      <CanvasSizeModal
+        open={isCanvasSizeModalOpen}
+        currentSize={state.canvasSize}
+        reference={state.reference}
+        hasDrawing={canvasSizeModalHasDrawing}
+        onApply={handleApplyCanvasSize}
+        onClose={() => setIsCanvasSizeModalOpen(false)}
       />
 
       {/* 新規キャンバス（作業データ初期化）確認ダイアログ */}

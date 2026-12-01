@@ -11,6 +11,8 @@ import {
   FlipHorizontal2,
   Gauge,
   Grid3X3,
+  Image as ImageIcon,
+  ImageOff,
   Keyboard,
   Layers,
   Minus,
@@ -21,6 +23,7 @@ import {
   Redo2,
   RotateCcw,
   Rows2,
+  Scaling,
   Search,
   SlidersHorizontal,
   Square,
@@ -93,6 +96,7 @@ interface FloatingToolbarProps {
     patch: Partial<GridStyle>
   ) => void;
   onToggleLayout: () => void;
+  onToggleReferencePane: () => void;
   onChangeZoom: (zoom: number) => void;
   onToggleFlipH: () => void;
   onToggleGrayscale: () => void;
@@ -101,6 +105,7 @@ interface FloatingToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
   onExportPng: (mode: ExportMode) => void;
+  onOpenCanvasSize: () => void;
   onRequestResetWorkspace: () => void;
   onOpenShortcuts: () => void;
 }
@@ -121,6 +126,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onChangeGrid,
   onChangeGridStyle,
   onToggleLayout,
+  onToggleReferencePane,
   onChangeZoom,
   onToggleFlipH,
   onToggleGrayscale,
@@ -129,6 +135,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onUndo,
   onRedo,
   onExportPng,
+  onOpenCanvasSize,
   onRequestResetWorkspace,
   onOpenShortcuts,
 }) => {
@@ -730,14 +737,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             type="button"
             onClick={onToggleLayout}
-            title={formatTooltipWithShortcut(
-              view.layout === 'horizontal'
-                ? '縦並び（上下）へ切替'
-                : '横並び（左右）へ切替',
-              shortcuts.toggleLayout
-            )}
+            disabled={view.isReferenceHidden}
+            title={
+              view.isReferenceHidden
+                ? '資料キャンバス表示中に切替可能'
+                : formatTooltipWithShortcut(
+                    view.layout === 'horizontal'
+                      ? '縦並び（上下）へ切替'
+                      : '横並び（左右）へ切替',
+                    shortcuts.toggleLayout
+                  )
+            }
             aria-label="2画面レイアウト切替"
-            className="flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#c4c4c8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap"
+            className="flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#c4c4c8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-35"
           >
             {view.layout === 'horizontal' ? (
               <>
@@ -754,6 +766,36 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 </span>
               </>
             )}
+          </button>
+
+          {/* 資料キャンバスの表示／非表示（非表示時は描画キャンバスを拡大） */}
+          <button
+            type="button"
+            onClick={onToggleReferencePane}
+            title={formatTooltipWithShortcut(
+              view.isReferenceHidden
+                ? '資料キャンバスを表示する'
+                : '資料キャンバスを非表示（描画キャンバスを拡大）',
+              shortcuts.toggleReferencePane
+            )}
+            aria-label={
+              view.isReferenceHidden
+                ? '資料キャンバスを表示'
+                : '資料キャンバスを非表示'
+            }
+            aria-pressed={view.isReferenceHidden}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
+              view.isReferenceHidden
+                ? 'bg-[#4f8ef7]/20 text-[#7db2ff] ring-1 ring-[#4f8ef7]/40'
+                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
+            }`}
+          >
+            {view.isReferenceHidden ? (
+              <ImageOff className="h-4 w-4" />
+            ) : (
+              <ImageIcon className="h-4 w-4" />
+            )}
+            <span className="hidden 2xl:inline">資料</span>
           </button>
 
           {/* 表示倍率（資料・描画同時：25%〜100%） */}
@@ -844,6 +886,22 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             className="flex h-8 w-8 items-center justify-center rounded-md text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5"
           >
             <EyeOff className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              closeAllPopovers();
+              onOpenCanvasSize();
+            }}
+            title={`キャンバスサイズを変更（現在 ${canvasSize.width} × ${canvasSize.height} px）`}
+            aria-label="キャンバスサイズを変更"
+            className="flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap"
+          >
+            <Scaling className="h-4 w-4 shrink-0" />
+            <span className="font-mono-num hidden text-[11px] 2xl:inline">
+              {canvasSize.width}×{canvasSize.height}
+            </span>
           </button>
 
           <button

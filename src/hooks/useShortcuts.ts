@@ -20,8 +20,12 @@ interface ShortcutHandlers {
   onToggleGrid: () => void;
   onToggleFlipH: () => void;
   onToggleDrawingFlipH?: () => void;
+  onRotateDrawingLeft?: () => void;
+  onRotateDrawingRight?: () => void;
+  onResetDrawingRotation?: () => void;
   onToggleGrayscale: () => void;
   onToggleLayout?: () => void;
+  onToggleReferencePane?: () => void;
   onToggleFocusMode: () => void;
   onToggleLayerPanel?: () => void;
   onToggleTimer?: () => void;
@@ -87,8 +91,12 @@ export function useShortcuts({
   onToggleGrid,
   onToggleFlipH,
   onToggleDrawingFlipH,
+  onRotateDrawingLeft,
+  onRotateDrawingRight,
+  onResetDrawingRotation,
   onToggleGrayscale,
   onToggleLayout,
+  onToggleReferencePane,
   onToggleFocusMode,
   onToggleLayerPanel,
   onToggleTimer,
@@ -162,6 +170,24 @@ export function useShortcuts({
             onToggleDrawingFlipH();
           }
           break;
+        case 'rotateDrawingLeft':
+          if (onRotateDrawingLeft) {
+            e.preventDefault();
+            onRotateDrawingLeft();
+          }
+          break;
+        case 'rotateDrawingRight':
+          if (onRotateDrawingRight) {
+            e.preventDefault();
+            onRotateDrawingRight();
+          }
+          break;
+        case 'resetDrawingRotation':
+          if (onResetDrawingRotation) {
+            e.preventDefault();
+            onResetDrawingRotation();
+          }
+          break;
         case 'toggleGrayscale':
           e.preventDefault();
           onToggleGrayscale();
@@ -170,6 +196,12 @@ export function useShortcuts({
           if (onToggleLayout) {
             e.preventDefault();
             onToggleLayout();
+          }
+          break;
+        case 'toggleReferencePane':
+          if (onToggleReferencePane) {
+            e.preventDefault();
+            onToggleReferencePane();
           }
           break;
         case 'zoomOut':
@@ -283,6 +315,9 @@ export function useShortcuts({
     shortcuts,
     onAdjustBrushSize,
     onRedo,
+    onResetDrawingRotation,
+    onRotateDrawingLeft,
+    onRotateDrawingRight,
     onSelectEraser,
     onSelectEyedropper,
     onSelectOil,
@@ -296,6 +331,7 @@ export function useShortcuts({
     onToggleLayerPanel,
     onToggleLayout,
     onTogglePressure,
+    onToggleReferencePane,
     onToggleTimer,
     onUndo,
     onZoomIn,

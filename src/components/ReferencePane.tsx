@@ -1,10 +1,38 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ImagePlus, Replace, Trash2, Upload } from 'lucide-react';
-import { CanvasSize, GridConfig, ReferenceImage, ViewConfig } from '../types/app';
+import {
+  Check,
+  ImagePlus,
+  Minus,
+  Move,
+  Plus,
+  Replace,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
+  CanvasSize,
+  GridConfig,
+  ReferenceImage,
+  ReferenceTransform,
+  ViewConfig,
+} from '../types/app';
 import {
   createReferencePixelCanvas,
   sampleReferenceColor,
 } from '../utils/canvasUtils';
+import {
+  clampReferenceTransform,
+  DEFAULT_REFERENCE_TRANSFORM,
+  getNormalizedContainRect,
+  isDefaultReferenceTransform,
+  MAX_REFERENCE_SCALE,
+  MIN_REFERENCE_SCALE,
+  panReferenceTransform,
+  REFERENCE_ZOOM_STEP,
+  stagePointToReferenceImageUv,
+  zoomReferenceTransformAt,
+} from '../utils/referenceTransform';
 import { GridOverlay } from './GridOverlay';
 
 interface ReferencePaneProps {
@@ -16,6 +44,13 @@ interface ReferencePaneProps {
   onSelectFile: (file: File) => void;
   onClearReference: () => void;
   onPickColor: (hex: string, commit: boolean) => void;
+  onChangeReferenceTransform: (next: ReferenceTransform) => void;
+}
+
+interface ActivePanPointer {
+  x: number;
+  y: number;
+  pointerType: string;
 }
 
 export const ReferencePane: React.FC<ReferencePaneProps> = ({
@@ -27,17 +62,37 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
   onSelectFile,
   onClearReference,
   onPickColor,
+  onChangeReferenceTransform,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
+  const [isTransformMode, setIsTransformMode] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+
   const dragDepthRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const refStageRef = useRef<HTMLDivElement | null>(null);
   const refPixelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const eyedropperLoupeRef = useRef<HTMLDivElement | null>(null);
+
+  // スポイト用ポインタ状態
   const isSamplingRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
   const activePointerTypeRef = useRef<string | null>(null);
   const lastSampledHexRef = useRef<string | null>(null);
+
+  // 拡大・移動モード用ポインタ状態（単指ドラッグ・2本指ピンチ両対応）
+  const activePanPointersRef = useRef<Map<number, ActivePanPointer>>(new Map());
+
+  const safeTransform = clampReferenceTransform(view.referenceTransform);
+  const isDefaultTransform = isDefaultReferenceTransform(safeTransform);
+
+  const transformRef = useRef<ReferenceTransform>(safeTransform);
+  transformRef.current = safeTransform;
+  const isFlippedHRef = useRef<boolean>(view.isFlippedH);
+  isFlippedHRef.current = view.isFlippedH;
+  const isTransformModeRef = useRef<boolean>(isTransformMode);
+  isTransformModeRef.current = isTransformMode;
+  const prevEyedropperRef = useRef<boolean>(isEyedropperActive);
 
   // 資料画像読み込み時にピクセル参照用オフスクリーンCanvasを1回だけ生成
   useEffect(() => {
@@ -64,6 +119,116 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       cancelled = true;
     };
   }, [reference.url]);
+
+  const finalizeReferencePan = useCallback(() => {
+    const pointers = activePanPointersRef.current;
+    if (pointers.size === 0) {
+      setIsPanning(false);
+      return;
+    }
+
+    const stage = refStageRef.current;
+    if (stage) {
+      for (const pointerId of pointers.keys()) {
+        try {
+          if (stage.hasPointerCapture(pointerId)) {
+            stage.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    pointers.clear();
+    setIsPanning(false);
+  }, []);
+
+  const finalizeReferencePanRef = useRef(finalizeReferencePan);
+  finalizeReferencePanRef.current = finalizeReferencePan;
+
+  // 資料切替・クリア・UI非表示時は拡大移動モードを安全に終了
+  useEffect(() => {
+    setIsTransformMode(false);
+    finalizeReferencePanRef.current();
+  }, [reference.url]);
+
+  useEffect(() => {
+    if (view.isUiHidden) {
+      setIsTransformMode(false);
+      finalizeReferencePanRef.current();
+    }
+  }, [view.isUiHidden]);
+
+  // スポイトへ新規切替した際は拡大移動モードを解除して即座に色抽出できるようにする
+  useEffect(() => {
+    const wasEyedropper = prevEyedropperRef.current;
+    prevEyedropperRef.current = isEyedropperActive;
+    if (!wasEyedropper && isEyedropperActive) {
+      setIsTransformMode(false);
+      finalizeReferencePanRef.current();
+    }
+  }, [isEyedropperActive]);
+
+  // 拡大・移動モード中に Escape でロック復帰
+  useEffect(() => {
+    if (!isTransformMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsTransformMode(false);
+        finalizeReferencePanRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isTransformMode]);
+
+  // 拡大・移動モード中のみ、ホイール／トラックパッドピンチによるカーソル中心ズームを有効化
+  useEffect(() => {
+    const stage = refStageRef.current;
+    if (!stage || !isTransformMode || !reference.url) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const stageX = Math.max(
+        0,
+        Math.min(1, (e.clientX - rect.left) / rect.width)
+      );
+      const stageY = Math.max(
+        0,
+        Math.min(1, (e.clientY - rect.top) / rect.height)
+      );
+
+      const normalizedDeltaY =
+        e.deltaMode === 1
+          ? e.deltaY * 16
+          : e.deltaMode === 2
+            ? e.deltaY * 240
+            : e.deltaY;
+      const sensitivity = e.ctrlKey ? 0.01 : 0.0018;
+      const nextScale =
+        transformRef.current.scale * Math.exp(-normalizedDeltaY * sensitivity);
+
+      const next = zoomReferenceTransformAt(
+        transformRef.current,
+        nextScale,
+        stageX,
+        stageY,
+        isFlippedHRef.current
+      );
+      transformRef.current = next;
+      onChangeReferenceTransform(next);
+    };
+
+    stage.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      stage.removeEventListener('wheel', handleWheel);
+    };
+  }, [isTransformMode, onChangeReferenceTransform, reference.url]);
 
   const updateEyedropperLoupe = useCallback(
     (clientX: number, clientY: number, hex: string | null, visible: boolean) => {
@@ -101,9 +266,28 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       const rect = stage.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
 
-      const rawX = ((clientX - rect.left) / rect.width) * refCanvas.width;
-      const y = ((clientY - rect.top) / rect.height) * refCanvas.height;
-      const x = view.isFlippedH ? refCanvas.width - rawX : rawX;
+      const stageX = (clientX - rect.left) / rect.width;
+      const stageY = (clientY - rect.top) / rect.height;
+      const containRect = getNormalizedContainRect(
+        refCanvas.width,
+        refCanvas.height,
+        rect.width,
+        rect.height
+      );
+      const uv = stagePointToReferenceImageUv(
+        stageX,
+        stageY,
+        transformRef.current,
+        view.isFlippedH,
+        containRect
+      );
+      if (!uv) {
+        updateEyedropperLoupe(0, 0, null, false);
+        return null;
+      }
+
+      const x = uv.u * refCanvas.width;
+      const y = uv.v * refCanvas.height;
 
       const hex = sampleReferenceColor(refCanvas, x, y, view.isGrayscale);
       if (!hex) return null;
@@ -153,30 +337,67 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
   const finalizeReferenceSamplingRef = useRef(finalizeReferenceSampling);
   finalizeReferenceSamplingRef.current = finalizeReferenceSampling;
 
+  // スポイトおよび拡大・移動パン操作の枠外リリース／ウィンドウ切替セーフティネット
   useEffect(() => {
     const handleWindowPointerEnd = (e: PointerEvent) => {
-      if (!isSamplingRef.current) return;
-      if (
-        activePointerIdRef.current !== null &&
-        e.pointerId !== activePointerIdRef.current &&
-        activePointerTypeRef.current !== e.pointerType
-      ) {
-        return;
+      if (isSamplingRef.current) {
+        if (
+          activePointerIdRef.current === null ||
+          e.pointerId === activePointerIdRef.current ||
+          activePointerTypeRef.current === e.pointerType
+        ) {
+          finalizeReferenceSamplingRef.current({
+            clientX: e.clientX,
+            clientY: e.clientY,
+          });
+        }
       }
-      finalizeReferenceSamplingRef.current({
-        clientX: e.clientX,
-        clientY: e.clientY,
-      });
+
+      const panPointers = activePanPointersRef.current;
+      if (panPointers.size > 0) {
+        if (panPointers.has(e.pointerId)) {
+          panPointers.delete(e.pointerId);
+          const stage = refStageRef.current;
+          if (stage) {
+            try {
+              if (stage.hasPointerCapture(e.pointerId)) {
+                stage.releasePointerCapture(e.pointerId);
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (panPointers.size === 0) {
+            setIsPanning(false);
+          }
+        } else if (e.pointerType !== 'touch') {
+          const hasMatchingNonTouch = Array.from(panPointers.values()).some(
+            (p) => p.pointerType === e.pointerType
+          );
+          if (hasMatchingNonTouch) {
+            finalizeReferencePanRef.current();
+          }
+        }
+      }
     };
 
     const handleWindowBlur = () => {
-      if (!isSamplingRef.current) return;
-      finalizeReferenceSamplingRef.current();
+      if (isSamplingRef.current) {
+        finalizeReferenceSamplingRef.current();
+      }
+      if (activePanPointersRef.current.size > 0) {
+        finalizeReferencePanRef.current();
+      }
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && isSamplingRef.current) {
-        finalizeReferenceSamplingRef.current();
+      if (document.visibilityState === 'hidden') {
+        if (isSamplingRef.current) {
+          finalizeReferenceSamplingRef.current();
+        }
+        if (activePanPointersRef.current.size > 0) {
+          finalizeReferencePanRef.current();
+        }
       }
     };
 
@@ -192,14 +413,54 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       if (isSamplingRef.current) {
         finalizeReferenceSamplingRef.current();
       }
+      if (activePanPointersRef.current.size > 0) {
+        finalizeReferencePanRef.current();
+      }
     };
   }, []);
 
   const handleStagePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!isEyedropperActive || !reference.url) return;
+      if (!reference.url) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (e.pointerType === 'pen' && e.button === 2) return;
+
+      // B案：拡大・移動モード ON のときのみパン／ピンチを受け付ける
+      if (isTransformModeRef.current) {
+        const panPointers = activePanPointersRef.current;
+
+        // ペン操作中の手のひらタッチを無視
+        if (
+          e.pointerType === 'touch' &&
+          Array.from(panPointers.values()).some((p) => p.pointerType === 'pen')
+        ) {
+          return;
+        }
+
+        // マウス・ペン等の残留ポインタがあれば先に安全解除
+        if (e.pointerType !== 'touch' && panPointers.size > 0) {
+          finalizeReferencePan();
+        }
+
+        e.preventDefault();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+
+        panPointers.set(e.pointerId, {
+          x: e.clientX,
+          y: e.clientY,
+          pointerType: e.pointerType,
+        });
+        setIsPanning(true);
+        return;
+      }
+
+      // 拡大・移動モード OFF：スポイト選択中のみ色抽出を実行
+      if (!isEyedropperActive) return;
+
       if (isSamplingRef.current) {
         if (activePointerTypeRef.current === 'pen' && e.pointerType === 'touch') {
           return;
@@ -221,6 +482,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       sampleAtClientPoint(e.clientX, e.clientY, false);
     },
     [
+      finalizeReferencePan,
       finalizeReferenceSampling,
       isEyedropperActive,
       reference.url,
@@ -230,6 +492,111 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
 
   const handleStagePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      // 拡大・移動モード中のパン／ピンチ処理
+      const panPointers = activePanPointersRef.current;
+      if (panPointers.size > 0) {
+        if (
+          e.pointerType !== 'touch' &&
+          e.buttons === 0 &&
+          (panPointers.has(e.pointerId) ||
+            Array.from(panPointers.values()).some(
+              (p) => p.pointerType === e.pointerType
+            ))
+        ) {
+          finalizeReferencePan();
+          return;
+        }
+
+        const prevPointer = panPointers.get(e.pointerId);
+        if (!prevPointer) return;
+
+        const stage = refStageRef.current;
+        if (!stage) return;
+        const rect = stage.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        e.preventDefault();
+
+        if (panPointers.size === 1) {
+          const deltaStageX = (e.clientX - prevPointer.x) / rect.width;
+          const deltaStageY = (e.clientY - prevPointer.y) / rect.height;
+          panPointers.set(e.pointerId, {
+            ...prevPointer,
+            x: e.clientX,
+            y: e.clientY,
+          });
+
+          const next = panReferenceTransform(
+            transformRef.current,
+            deltaStageX,
+            deltaStageY,
+            isFlippedHRef.current
+          );
+          transformRef.current = next;
+          onChangeReferenceTransform(next);
+          return;
+        }
+
+        // 2本指ピンチ＋移動
+        const entries = Array.from(panPointers.entries());
+        const [firstId, firstPt] = entries[0];
+        const [secondId, secondPt] = entries[1];
+
+        const prevMidX = (firstPt.x + secondPt.x) / 2;
+        const prevMidY = (firstPt.y + secondPt.y) / 2;
+        const prevDist = Math.hypot(
+          secondPt.x - firstPt.x,
+          secondPt.y - firstPt.y
+        );
+
+        panPointers.set(e.pointerId, {
+          ...prevPointer,
+          x: e.clientX,
+          y: e.clientY,
+        });
+
+        const nextFirst = panPointers.get(firstId);
+        const nextSecond = panPointers.get(secondId);
+        if (!nextFirst || !nextSecond) return;
+
+        const nextMidX = (nextFirst.x + nextSecond.x) / 2;
+        const nextMidY = (nextFirst.y + nextSecond.y) / 2;
+        const nextDist = Math.hypot(
+          nextSecond.x - nextFirst.x,
+          nextSecond.y - nextFirst.y
+        );
+
+        let next = panReferenceTransform(
+          transformRef.current,
+          (nextMidX - prevMidX) / rect.width,
+          (nextMidY - prevMidY) / rect.height,
+          isFlippedHRef.current
+        );
+
+        if (prevDist > 4 && nextDist > 4) {
+          const anchorStageX = Math.max(
+            0,
+            Math.min(1, (nextMidX - rect.left) / rect.width)
+          );
+          const anchorStageY = Math.max(
+            0,
+            Math.min(1, (nextMidY - rect.top) / rect.height)
+          );
+          next = zoomReferenceTransformAt(
+            next,
+            next.scale * (nextDist / prevDist),
+            anchorStageX,
+            anchorStageY,
+            isFlippedHRef.current
+          );
+        }
+
+        transformRef.current = next;
+        onChangeReferenceTransform(next);
+        return;
+      }
+
+      // スポイト処理
       if (
         isSamplingRef.current &&
         e.pointerType !== 'touch' &&
@@ -246,11 +613,32 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       e.preventDefault();
       sampleAtClientPoint(e.clientX, e.clientY, false);
     },
-    [finalizeReferenceSampling, sampleAtClientPoint]
+    [
+      finalizeReferencePan,
+      finalizeReferenceSampling,
+      onChangeReferenceTransform,
+      sampleAtClientPoint,
+    ]
   );
 
   const handleStagePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      const panPointers = activePanPointersRef.current;
+      if (panPointers.has(e.pointerId)) {
+        panPointers.delete(e.pointerId);
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        if (panPointers.size === 0) {
+          setIsPanning(false);
+        }
+        return;
+      }
+
       if (!isSamplingRef.current || activePointerIdRef.current !== e.pointerId) {
         return;
       }
@@ -261,6 +649,14 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
 
   const handleStageLostPointerCapture = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      const panPointers = activePanPointersRef.current;
+      if (panPointers.has(e.pointerId)) {
+        panPointers.delete(e.pointerId);
+        if (panPointers.size === 0) {
+          setIsPanning(false);
+        }
+      }
+
       if (!isSamplingRef.current) return;
       if (
         activePointerIdRef.current !== null &&
@@ -272,6 +668,49 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     },
     [finalizeReferenceSampling]
   );
+
+  const handleStepZoom = useCallback(
+    (direction: 1 | -1) => {
+      const stepped =
+        Math.round(
+          (transformRef.current.scale + direction * REFERENCE_ZOOM_STEP) * 20
+        ) / 20;
+      const next = zoomReferenceTransformAt(
+        transformRef.current,
+        stepped,
+        0.5,
+        0.5,
+        isFlippedHRef.current
+      );
+      transformRef.current = next;
+      onChangeReferenceTransform(next);
+    },
+    [onChangeReferenceTransform]
+  );
+
+  const handleResetTransform = useCallback(() => {
+    const reset = { ...DEFAULT_REFERENCE_TRANSFORM };
+    transformRef.current = reset;
+    onChangeReferenceTransform(reset);
+  }, [onChangeReferenceTransform]);
+
+  const handleStageDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!isTransformModeRef.current || !reference.url) return;
+      e.preventDefault();
+      handleResetTransform();
+    },
+    [handleResetTransform, reference.url]
+  );
+
+  const handleToggleTransformMode = useCallback(() => {
+    setIsTransformMode((prev) => {
+      if (prev) {
+        finalizeReferencePanRef.current();
+      }
+      return !prev;
+    });
+  }, []);
 
   const openFilePicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -327,14 +766,29 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     [onSelectFile]
   );
 
-  const canSampleReference = Boolean(isEyedropperActive && reference.url);
+  const canTransformReference = Boolean(isTransformMode && reference.url);
+  const canSampleReference = Boolean(
+    !isTransformMode && isEyedropperActive && reference.url
+  );
   const isCompactStage = view.zoom < 0.6;
+  const zoomPercent = Math.round(safeTransform.scale * 100);
+
+  const stageCursorClass = canTransformReference
+    ? safeTransform.scale > MIN_REFERENCE_SCALE
+      ? isPanning
+        ? 'touch-none cursor-grabbing'
+        : 'touch-none cursor-grab'
+      : 'touch-none cursor-zoom-in'
+    : canSampleReference
+      ? 'touch-none cursor-crosshair'
+      : '';
 
   const stageStyle = {
     '--canvas-ratio': String(canvasSize.aspectRatio),
     '--canvas-zoom': String(view.zoom),
     aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
-    touchAction: canSampleReference ? 'none' : undefined,
+    touchAction:
+      canTransformReference || canSampleReference ? 'none' : undefined,
   } as React.CSSProperties;
 
   return (
@@ -363,40 +817,56 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
           onLostPointerCapture={handleStageLostPointerCapture}
+          onDoubleClick={handleStageDoubleClick}
           onContextMenu={
-            canSampleReference ? (e) => e.preventDefault() : undefined
+            canSampleReference || canTransformReference
+              ? (e) => e.preventDefault()
+              : undefined
           }
-          className={`stage-frame group overflow-hidden rounded-[3px] transition-shadow duration-150 ${
-            canSampleReference ? 'touch-none cursor-crosshair' : ''
-          } ${
+          className={`stage-frame group overflow-hidden rounded-[3px] transition-shadow duration-150 ${stageCursorClass} ${
             isDragging
               ? 'ring-2 ring-[#4f8ef7] ring-offset-2 ring-offset-[#1e1e1e]'
-              : reference.url
-                ? 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08]'
-                : 'border border-dashed border-white/18 bg-[#242426]'
+              : canTransformReference
+                ? 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-2 ring-[#4f8ef7]/85'
+                : reference.url
+                  ? 'bg-[#141416] shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.08]'
+                  : 'border border-dashed border-white/18 bg-[#242426]'
           }`}
         >
           {reference.url ? (
             <>
               {/* 同期変換ラッパー（左右反転・グレースケール） */}
               <div
-                className="pointer-events-none relative h-full w-full"
+                className="pointer-events-none relative h-full w-full overflow-hidden"
                 style={{
                   transform: view.isFlippedH ? 'scaleX(-1)' : undefined,
                   transformOrigin: 'center',
                   filter: view.isGrayscale ? 'grayscale(100%)' : undefined,
                 }}
               >
-                <img
-                  src={reference.url}
-                  alt="模写資料画像"
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="pointer-events-none block h-full w-full object-contain"
-                />
+                {/* 資料キャンバス独立の拡大・位置移動ラッパー */}
+                <div
+                  className={`pointer-events-none h-full w-full ${
+                    isTransformMode ? 'will-change-transform' : ''
+                  }`}
+                  style={{
+                    transform: isDefaultTransform
+                      ? undefined
+                      : `translate(${safeTransform.offsetX * 100}%, ${safeTransform.offsetY * 100}%) scale(${safeTransform.scale})`,
+                    transformOrigin: 'center',
+                  }}
+                >
+                  <img
+                    src={reference.url}
+                    alt="模写資料画像"
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="pointer-events-none block h-full w-full object-contain"
+                  />
+                </div>
               </div>
 
-              {/* グレースケール表示中もグリッドカラーを維持するためフィルタ外へ配置 */}
+              {/* グレースケール表示中もグリッドカラーを維持し、枠基準で固定配置 */}
               <GridOverlay
                 visible={grid.visible}
                 rows={grid.rows}
@@ -427,6 +897,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
               {!view.isUiHidden && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
                   className="absolute top-2 left-2 z-30 flex items-center gap-1.5 opacity-85 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100"
                 >
                   <button
@@ -438,7 +909,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
                       isCompactStage ? 'w-8 px-0' : 'px-2.5'
                     }`}
                   >
-                    <Replace className="h-3.5 w-3.5" />
+                    <Replace className="h-3.5 w-3.5 shrink-0" />
                     {!isCompactStage && <span>資料を変更</span>}
                   </button>
                   <button
@@ -450,6 +921,109 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
+                </div>
+              )}
+
+              {/* B案：資料画像の拡大・表示位置移動（モード切替式コントロール） */}
+              {!view.isUiHidden && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  onWheel={(e) => e.stopPropagation()}
+                  className={`absolute bottom-2 left-2 z-30 max-w-[calc(100%-16px)] transition-opacity duration-150 ${
+                    isTransformMode
+                      ? 'opacity-100'
+                      : !isDefaultTransform
+                        ? 'opacity-90 sm:opacity-75 sm:group-hover:opacity-100 sm:focus-within:opacity-100'
+                        : 'opacity-85 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100'
+                  }`}
+                >
+                  {isTransformMode ? (
+                    <div
+                      role="toolbar"
+                      aria-label="資料画像の拡大・位置移動操作"
+                      className="flex flex-wrap items-center gap-1 rounded-md border border-[#4f8ef7]/50 bg-[#1e1e1e]/94 p-1 shadow-xl backdrop-blur-md"
+                    >
+                      <button
+                        type="button"
+                        onClick={handleToggleTransformMode}
+                        aria-pressed={true}
+                        title="拡大・位置移動モードを終了してロック（Esc）"
+                        aria-label="拡大・位置移動モードを完了"
+                        className="flex h-7 items-center gap-1 rounded bg-[#4f8ef7] px-2 text-xs font-medium text-white transition-colors hover:bg-[#3f7ee8] whitespace-nowrap shrink-0"
+                      >
+                        <Check className="h-3.5 w-3.5 shrink-0" />
+                        <span>完了</span>
+                      </button>
+
+                      <span
+                        aria-hidden="true"
+                        className="mx-0.5 h-4 w-px bg-white/14"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => handleStepZoom(-1)}
+                        disabled={safeTransform.scale <= MIN_REFERENCE_SCALE}
+                        title="資料を縮小"
+                        aria-label="資料を縮小"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[#e5e5e5] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35 shrink-0"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+
+                      <span
+                        aria-live="polite"
+                        title="ドラッグで移動・ホイールで拡大縮小・ダブルクリックでリセット"
+                        className="font-mono-num tabular-nums min-w-[3rem] px-1 text-center text-xs font-medium text-[#f0f0f2] select-none whitespace-nowrap"
+                      >
+                        {zoomPercent}%
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleStepZoom(1)}
+                        disabled={safeTransform.scale >= MAX_REFERENCE_SCALE}
+                        title="資料を拡大"
+                        aria-label="資料を拡大"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[#e5e5e5] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35 shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleResetTransform}
+                        disabled={isDefaultTransform}
+                        title="100%・中央へリセット（ダブルクリックでも可）"
+                        aria-label="資料の拡大・位置をリセット"
+                        className="flex h-7 w-7 items-center justify-center rounded text-[#c4c4c8] transition-colors hover:bg-white/10 hover:text-[#f0f0f2] disabled:cursor-not-allowed disabled:opacity-35 shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleToggleTransformMode}
+                      aria-pressed={false}
+                      title="資料画像の拡大・位置移動モードを開く（誤操作防止ロック中）"
+                      aria-label="資料画像の拡大・位置移動モードを開く"
+                      className={`flex h-8 items-center justify-center gap-1.5 rounded-md border border-white/14 bg-[#1e1e1e]/88 text-xs font-medium text-[#e5e5e5] backdrop-blur-md transition-colors hover:bg-[#2a2a2e] whitespace-nowrap ${
+                        isCompactStage && isDefaultTransform
+                          ? 'w-8 px-0'
+                          : 'px-2.5'
+                      }`}
+                    >
+                      <Move className="h-3.5 w-3.5 shrink-0 text-[#4f8ef7]" />
+                      {!isCompactStage && <span>拡大・移動</span>}
+                      {!isDefaultTransform && (
+                        <span className="font-mono-num tabular-nums text-[11px] text-[#a8c7fa]">
+                          {zoomPercent}%
+                        </span>
+                      )}
+                    </button>
+                  )}
                 </div>
               )}
             </>

@@ -3,6 +3,7 @@ export type PaintToolType = 'pen' | 'watercolor' | 'oil';
 export type DrawingToolType = PaintToolType | 'eraser';
 export type ToolType = DrawingToolType | 'eyedropper';
 export type ExportMode = 'drawing-only' | 'side-by-side';
+export type CanvasResizeMode = 'crop' | 'fit' | 'clear';
 
 export interface CanvasSize {
   width: number;        // 内部解像度（長辺最大2000pxに正規化）
@@ -57,13 +58,22 @@ export interface GridConfig {
   drawingStyle: GridStyle;
 }
 
+export interface ReferenceTransform {
+  scale: number;              // 資料画像の拡大率 (1.0 〜 5.0)
+  offsetX: number;            // 資料枠幅に対する正規化Xオフセット
+  offsetY: number;            // 資料枠高さに対する正規化Yオフセット
+}
+
 export interface ViewConfig {
-  layout: LayoutMode;        // 'horizontal' | 'vertical'
-  zoom: number;              // 表示倍率 (0.25 〜 1.0, 1.0 = 全体表示上限)
-  isFlippedH: boolean;       // 全体（資料・描画）左右反転
+  layout: LayoutMode;         // 'horizontal' | 'vertical'
+  zoom: number;               // 表示倍率 (0.25 〜 1.0, 1.0 = 全体表示上限)
+  isFlippedH: boolean;        // 全体（資料・描画）左右反転
   isDrawingFlippedH: boolean; // 描画キャンバス側のみの独立左右反転
-  isGrayscale: boolean;      // グレースケール
-  isUiHidden: boolean;       // フォーカスモード（UI非表示）
+  drawingRotation: number;    // 描画キャンバスの表示回転角 (-180 〜 180度)
+  isGrayscale: boolean;       // グレースケール
+  isUiHidden: boolean;        // フォーカスモード（UI非表示）
+  isReferenceHidden: boolean; // 資料キャンバス非表示（描画キャンバスを空き領域へ拡大）
+  referenceTransform: ReferenceTransform; // 資料キャンバス内の拡大・表示位置
 }
 
 // React State（UI再レンダリング対象）
@@ -114,4 +124,5 @@ export interface PendingReferenceLoad {
   naturalWidth: number;
   naturalHeight: number;
   nextCanvasSize: CanvasSize;
+  hasDrawing: boolean;
 }

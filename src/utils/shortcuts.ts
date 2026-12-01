@@ -10,8 +10,12 @@ export type ShortcutActionId =
   | 'toggleGrid'
   | 'toggleFlipH'
   | 'toggleDrawingFlipH'
+  | 'rotateDrawingLeft'
+  | 'rotateDrawingRight'
+  | 'resetDrawingRotation'
   | 'toggleGrayscale'
   | 'toggleLayout'
+  | 'toggleReferencePane'
   | 'zoomOut'
   | 'zoomIn'
   | 'zoomReset'
@@ -97,6 +101,24 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     defaultBinding: 'shift+h',
   },
   {
+    id: 'rotateDrawingLeft',
+    label: '描画キャンバス 左回転 (-15°)',
+    category: 'view',
+    defaultBinding: null,
+  },
+  {
+    id: 'rotateDrawingRight',
+    label: '描画キャンバス 右回転 (+15°)',
+    category: 'view',
+    defaultBinding: null,
+  },
+  {
+    id: 'resetDrawingRotation',
+    label: '描画キャンバス 回転リセット (0°)',
+    category: 'view',
+    defaultBinding: null,
+  },
+  {
     id: 'toggleGrayscale',
     label: 'グレースケール表示',
     category: 'view',
@@ -105,6 +127,12 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   {
     id: 'toggleLayout',
     label: 'レイアウト切替（左右／上下）',
+    category: 'view',
+    defaultBinding: null,
+  },
+  {
+    id: 'toggleReferencePane',
+    label: '資料キャンバスの表示／非表示',
     category: 'view',
     defaultBinding: null,
   },
