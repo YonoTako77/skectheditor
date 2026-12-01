@@ -71,13 +71,42 @@ import { StudyTimerOverlay } from './components/StudyTimer';
 
 const AUTO_SAVE_DEBOUNCE_MS = 850;
 const MIN_CANVAS_ZOOM = 0.25;
-const MAX_CANVAS_ZOOM = 1;
+const DEFAULT_CANVAS_ZOOM = 1;
+const MAX_CANVAS_ZOOM = 2;
 const ZOOM_SHORTCUT_STEP = 0.05;
 
 function clampZoom(value: number): number {
-  if (!Number.isFinite(value)) return MAX_CANVAS_ZOOM;
+  if (!Number.isFinite(value)) return DEFAULT_CANVAS_ZOOM;
   const clamped = Math.max(MIN_CANVAS_ZOOM, Math.min(MAX_CANVAS_ZOOM, value));
   return Math.round(clamped * 100) / 100;
+}
+
+function clampViewportPan(
+  panX: number,
+  panY: number,
+  zoom: number
+): { panX: number; panY: number } {
+  if (!Number.isFinite(zoom) || zoom <= 1) {
+    return { panX: 0, panY: 0 };
+  }
+  const maxPan = Math.min(0.45, ((zoom - 1) / (2 * zoom)) * 1.15);
+  const nextX = Number.isFinite(panX)
+    ? Math.max(-maxPan, Math.min(maxPan, panX))
+    : 0;
+  const nextY = Number.isFinite(panY)
+    ? Math.max(-maxPan, Math.min(maxPan, panY))
+    : 0;
+  return {
+    panX: Math.abs(nextX) < 1e-4 ? 0 : nextX,
+    panY: Math.abs(nextY) < 1e-4 ? 0 : nextY,
+  };
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.isContentEditable;
 }
 
 function normalizeDrawingRotation(deg: number): number {
@@ -161,7 +190,9 @@ function createInitialState(): InternalAppState {
     },
     view: {
       layout: 'horizontal',
-      zoom: 1,
+      zoom: DEFAULT_CANVAS_ZOOM,
+      panX: 0,
+      panY: 0,
       isFlippedH: false,
       isDrawingFlippedH: false,
       drawingRotation: 0,
@@ -275,6 +306,8 @@ export default function App() {
   const [canvasSizeModalHasDrawing, setCanvasSizeModalHasDrawing] =
     useState(false);
   const [isShortcutModalOpen, setIsShortcutModalOpen] = useState(false);
+  const [isPanMode, setIsPanMode] = useState(false);
+  const [isSpacePanActive, setIsSpacePanActive] = useState(false);
   const shortcuts = useShortcutConfig();
   const [restoreRevision, setRestoreRevision] = useState(0);
   const [thumbnailVersions, setThumbnailVersions] = useState<
@@ -400,6 +433,8 @@ export default function App() {
           grid: snapshot.grid,
           view: {
             ...snapshot.view,
+            panX: 0,
+            panY: 0,
             isUiHidden: false,
             isReferenceHidden: false,
             drawingRotation: 0,
@@ -569,6 +604,8 @@ export default function App() {
           ...fallback.view,
           ...restored.meta.view,
           zoom: clampZoom(restored.meta.view?.zoom ?? fallback.view.zoom),
+          panX: 0,
+          panY: 0,
           isUiHidden: false,
           isReferenceHidden: false,
           drawingRotation: 0,
@@ -927,12 +964,21 @@ export default function App() {
   const handleChangeZoom = useCallback((nextZoom: number) => {
     const clamped = clampZoom(nextZoom);
     setState((prev) => {
-      if (prev.view.zoom === clamped) return prev;
+      const nextPan = clampViewportPan(prev.view.panX, prev.view.panY, clamped);
+      if (
+        prev.view.zoom === clamped &&
+        prev.view.panX === nextPan.panX &&
+        prev.view.panY === nextPan.panY
+      ) {
+        return prev;
+      }
       return {
         ...prev,
         view: {
           ...prev.view,
           zoom: clamped,
+          panX: nextPan.panX,
+          panY: nextPan.panY,
         },
       };
     });
@@ -941,10 +987,22 @@ export default function App() {
   const handleZoomOut = useCallback(() => {
     setState((prev) => {
       const next = clampZoom(prev.view.zoom - ZOOM_SHORTCUT_STEP);
-      if (prev.view.zoom === next) return prev;
+      const nextPan = clampViewportPan(prev.view.panX, prev.view.panY, next);
+      if (
+        prev.view.zoom === next &&
+        prev.view.panX === nextPan.panX &&
+        prev.view.panY === nextPan.panY
+      ) {
+        return prev;
+      }
       return {
         ...prev,
-        view: { ...prev.view, zoom: next },
+        view: {
+          ...prev.view,
+          zoom: next,
+          panX: nextPan.panX,
+          panY: nextPan.panY,
+        },
       };
     });
   }, []);
@@ -952,17 +1010,95 @@ export default function App() {
   const handleZoomIn = useCallback(() => {
     setState((prev) => {
       const next = clampZoom(prev.view.zoom + ZOOM_SHORTCUT_STEP);
-      if (prev.view.zoom === next) return prev;
+      const nextPan = clampViewportPan(prev.view.panX, prev.view.panY, next);
+      if (
+        prev.view.zoom === next &&
+        prev.view.panX === nextPan.panX &&
+        prev.view.panY === nextPan.panY
+      ) {
+        return prev;
+      }
       return {
         ...prev,
-        view: { ...prev.view, zoom: next },
+        view: {
+          ...prev.view,
+          zoom: next,
+          panX: nextPan.panX,
+          panY: nextPan.panY,
+        },
       };
     });
   }, []);
 
   const handleZoomReset = useCallback(() => {
-    handleChangeZoom(MAX_CANVAS_ZOOM);
-  }, [handleChangeZoom]);
+    setState((prev) => {
+      if (
+        prev.view.zoom === DEFAULT_CANVAS_ZOOM &&
+        prev.view.panX === 0 &&
+        prev.view.panY === 0
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        view: {
+          ...prev.view,
+          zoom: DEFAULT_CANVAS_ZOOM,
+          panX: 0,
+          panY: 0,
+        },
+      };
+    });
+  }, []);
+
+  const handlePanViewport = useCallback(
+    (deltaPanX: number, deltaPanY: number) => {
+      setState((prev) => {
+        if (prev.view.zoom <= 1) return prev;
+        const nextPan = clampViewportPan(
+          prev.view.panX + deltaPanX,
+          prev.view.panY + deltaPanY,
+          prev.view.zoom
+        );
+        if (
+          prev.view.panX === nextPan.panX &&
+          prev.view.panY === nextPan.panY
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          view: {
+            ...prev.view,
+            panX: nextPan.panX,
+            panY: nextPan.panY,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleResetViewportPan = useCallback(() => {
+    setState((prev) => {
+      if (prev.view.panX === 0 && prev.view.panY === 0) return prev;
+      return {
+        ...prev,
+        view: {
+          ...prev.view,
+          panX: 0,
+          panY: 0,
+        },
+      };
+    });
+  }, []);
+
+  const handleTogglePanMode = useCallback(() => {
+    setIsPanMode((prev) => {
+      if (latestStateRef.current.view.zoom <= 1) return false;
+      return !prev;
+    });
+  }, []);
 
   const handleChangeReferenceTransform = useCallback(
     (nextTransform: ReferenceTransform) => {
@@ -1454,7 +1590,9 @@ export default function App() {
       activeLayerId: freshDraftId,
       view: {
         ...prev.view,
-        zoom: 1,
+        zoom: DEFAULT_CANVAS_ZOOM,
+        panX: 0,
+        panY: 0,
         isFlippedH: false,
         isDrawingFlippedH: false,
         drawingRotation: 0,
@@ -1466,6 +1604,7 @@ export default function App() {
       canUndo: false,
       canRedo: false,
     }));
+    setIsPanMode(false);
     setThumbnailVersions({});
 
     void clearWorkspaceStorage().then(() => {
@@ -1555,13 +1694,81 @@ export default function App() {
     ]
   );
 
+  const isAnyModalOpen =
+    Boolean(pendingLoad) ||
+    isResetModalOpen ||
+    isCanvasSizeModalOpen ||
+    isShortcutModalOpen;
+
+  // 100%以下へ戻したときやUI非表示時は手のひら移動モードを自動解除
+  useEffect(() => {
+    if (state.view.zoom <= 1 || state.view.isUiHidden) {
+      setIsPanMode(false);
+    }
+  }, [state.view.zoom, state.view.isUiHidden]);
+
+  // 手のひら移動モード中に Escape で解除
+  useEffect(() => {
+    if (!isPanMode || isAnyModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsPanMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isPanMode, isAnyModalOpen]);
+
+  // 100%超え拡大中のみ Space 押しっぱなしで一時手のひら移動（Spaceがショートカット割当済みの場合は干渉させない）
+  const isSpaceBoundToShortcut = Object.values(shortcuts).includes('space');
+  useEffect(() => {
+    if (state.view.zoom <= 1 || isAnyModalOpen || isSpaceBoundToShortcut) {
+      setIsSpacePanActive(false);
+      return;
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      e.preventDefault();
+      if (!e.repeat) {
+        setIsSpacePanActive(true);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpacePanActive(false);
+      }
+    };
+
+    const handleClear = () => {
+      setIsSpacePanActive(false);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        setIsSpacePanActive(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleClear);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleClear);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      setIsSpacePanActive(false);
+    };
+  }, [state.view.zoom, isAnyModalOpen, isSpaceBoundToShortcut]);
+
   // キーボードショートカット登録
   useShortcuts({
-    disabled:
-      Boolean(pendingLoad) ||
-      isResetModalOpen ||
-      isCanvasSizeModalOpen ||
-      isShortcutModalOpen,
+    disabled: isAnyModalOpen,
     onSelectPen: () => handleChangeBrush({ tool: 'pen' }),
     onSelectWatercolor: () => handleChangeBrush({ tool: 'watercolor' }),
     onSelectOil: () => handleChangeBrush({ tool: 'oil' }),
@@ -1649,12 +1856,17 @@ export default function App() {
               grid={state.grid}
               view={state.view}
               isEyedropperActive={state.brush.tool === 'eyedropper'}
+              isViewportPanActive={
+                state.view.zoom > 1 && (isPanMode || isSpacePanActive)
+              }
+              isSpacePanActive={state.view.zoom > 1 && isSpacePanActive}
               onSelectFile={(file) => {
                 void handleReferenceFile(file);
               }}
               onClearReference={handleClearReference}
               onPickColor={handlePickColor}
               onChangeReferenceTransform={handleChangeReferenceTransform}
+              onPanViewport={handlePanViewport}
             />
           )}
 
@@ -1667,12 +1879,17 @@ export default function App() {
             grid={state.grid}
             view={state.view}
             canvasRefs={canvasRefs}
+            isPanMode={state.view.zoom > 1 && isPanMode}
+            isSpacePanActive={state.view.zoom > 1 && isSpacePanActive}
             onStrokeComplete={handleStrokeComplete}
             onPickColor={handlePickColor}
             onToggleDrawingFlipH={handleToggleDrawingFlipH}
             onRotateDrawingStep={handleRotateDrawingStep}
             onChangeDrawingRotation={handleChangeDrawingRotation}
             onResetDrawingRotation={handleResetDrawingRotation}
+            onTogglePanMode={handleTogglePanMode}
+            onPanViewport={handlePanViewport}
+            onResetViewportPan={handleResetViewportPan}
           />
         </main>
 

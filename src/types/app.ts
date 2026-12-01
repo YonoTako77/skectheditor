@@ -66,7 +66,9 @@ export interface ReferenceTransform {
 
 export interface ViewConfig {
   layout: LayoutMode;         // 'horizontal' | 'vertical'
-  zoom: number;               // 表示倍率 (0.25 〜 1.0, 1.0 = 全体表示上限)
+  zoom: number;               // 表示倍率 (0.25 〜 2.0, 1.0 = 全体表示)
+  panX: number;               // 100%超拡大時の同期パンX（ステージ幅に対する割合）
+  panY: number;               // 100%超拡大時の同期パンY（ステージ高さに対する割合）
   isFlippedH: boolean;        // 全体（資料・描画）左右反転
   isDrawingFlippedH: boolean; // 描画キャンバス側のみの独立左右反転
   drawingRotation: number;    // 描画キャンバスの表示回転角 (-180 〜 180度)

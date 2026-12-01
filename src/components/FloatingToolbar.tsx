@@ -73,9 +73,10 @@ const SIZE_PRESETS = [4, 12, 28, 56];
 const OPACITY_PRESETS = [25, 50, 75, 100];
 const OIL_MIX_PRESETS = [0, 35, 60, 85];
 const ZOOM_MIN_PERCENT = 25;
-const ZOOM_MAX_PERCENT = 100;
+const ZOOM_DEFAULT_PERCENT = 100;
+const ZOOM_MAX_PERCENT = 200;
 const ZOOM_STEP_PERCENT = 5;
-const ZOOM_PRESETS = [25, 50, 75, 100];
+const ZOOM_PRESETS = [25, 50, 100, 150, 200];
 
 interface FloatingToolbarProps {
   canvasSize: CanvasSize;
@@ -798,7 +799,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             <span className="hidden 2xl:inline">資料</span>
           </button>
 
-          {/* 表示倍率（資料・描画同時：25%〜100%） */}
+          {/* 表示倍率（資料・描画同時：25%〜200%） */}
           <button
             ref={zoomTriggerRef}
             type="button"
@@ -807,7 +808,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               closeAllPopovers();
               setShowZoomSettings(next);
             }}
-            title={`表示倍率 ${zoomPercent}%（25%〜100% / キー: ${formatShortcutBinding(
+            title={`表示倍率 ${zoomPercent}%（25%〜200% / キー: ${formatShortcutBinding(
               shortcuts.zoomOut
             )} / ${formatShortcutBinding(
               shortcuts.zoomIn
@@ -815,7 +816,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             aria-label="表示倍率設定"
             aria-expanded={showZoomSettings}
             className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 sm:px-2 xl:h-8.5 whitespace-nowrap ${
-              showZoomSettings || zoomPercent < ZOOM_MAX_PERCENT
+              showZoomSettings || zoomPercent !== ZOOM_DEFAULT_PERCENT
                 ? 'border-[#4f8ef7]/50 bg-[#4f8ef7]/20 text-[#7db2ff]'
                 : 'border-white/10 bg-[#1b1b1d] text-[#c8c8cc] hover:bg-white/[0.08] hover:text-white'
             }`}
@@ -1381,7 +1382,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </div>
       )}
 
-      {/* 表示倍率設定ポップオーバー（資料・描画同時：25%〜100%） */}
+      {/* 表示倍率設定ポップオーバー（資料・描画同時：25%〜200%） */}
       {showZoomSettings && (
         <div
           ref={zoomPopoverRef}
@@ -1393,8 +1394,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             </span>
             <button
               type="button"
-              disabled={zoomPercent >= ZOOM_MAX_PERCENT}
-              onClick={() => setZoomByPercent(ZOOM_MAX_PERCENT)}
+              disabled={zoomPercent === ZOOM_DEFAULT_PERCENT}
+              onClick={() => setZoomByPercent(ZOOM_DEFAULT_PERCENT)}
               title="全体表示（100%）に戻す (0)"
               className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[#9e9e9e] transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-[#9e9e9e]"
             >
@@ -1444,7 +1445,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               </button>
             </div>
 
-            <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+            <div className="mt-2.5 grid grid-cols-5 gap-1">
               {ZOOM_PRESETS.map((pct) => {
                 const active = zoomPercent === pct;
                 return (
@@ -1466,7 +1467,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </div>
 
           <div className="mt-3 border-t border-white/[0.08] pt-2.5 text-[11px] leading-relaxed text-[#8e8e93]">
-            資料・描画キャンバスを同時に調整します（全体表示＝100%）
+            資料・描画キャンバスを同時に調整します（全体表示＝100%）。100%超の拡大中は
+            <span className="text-[#c8c8cc]">
+              {' '}
+              Space＋ドラッグ / 中ドラッグ / 移動ボタン
+            </span>
+            で位置移動できます。
             <div className="font-mono-num mt-1 text-[10px] text-[#7c7c82]">
               ショートカット: {formatShortcutBinding(shortcuts.zoomOut)} 縮小 /{' '}
               {formatShortcutBinding(shortcuts.zoomIn)} 拡大 /{' '}

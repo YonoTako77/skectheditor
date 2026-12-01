@@ -43,6 +43,7 @@
     min(100cqh, calc(100cqw / var(--canvas-ratio, 1.333333))) *
       var(--canvas-zoom, 1)
   );
+  flex-shrink: 0;
   position: relative;
 }
 

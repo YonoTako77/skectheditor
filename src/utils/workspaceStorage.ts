@@ -268,6 +268,8 @@ export async function loadWorkspace(): Promise<RestoredWorkspace | null> {
         // 起動時にUIや資料欄を見失わないようフォーカスモード・資料非表示・回転角は常に初期状態へ復帰
         view: {
           ...rawMeta.view,
+          panX: 0,
+          panY: 0,
           isUiHidden: false,
           isReferenceHidden: false,
           drawingRotation: 0,

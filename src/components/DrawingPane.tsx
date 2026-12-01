@@ -1,11 +1,19 @@
 import React, {
   MutableRefObject,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
-import { EyeOff, FlipHorizontal2, RotateCcw, RotateCw } from 'lucide-react';
+import {
+  EyeOff,
+  FlipHorizontal2,
+  Hand,
+  LocateFixed,
+  RotateCcw,
+  RotateCw,
+} from 'lucide-react';
 import {
   BrushConfig,
   CanvasRefs,
@@ -66,12 +74,24 @@ interface DrawingPaneProps {
   grid: GridConfig;
   view: ViewConfig;
   canvasRefs: MutableRefObject<CanvasRefs>;
+  isPanMode: boolean;
+  isSpacePanActive: boolean;
   onStrokeComplete: (entry: HistoryEntry) => void;
   onPickColor: (hex: string, commit: boolean) => void;
   onToggleDrawingFlipH: () => void;
   onRotateDrawingStep: (deltaDeg: number) => void;
   onChangeDrawingRotation: (deg: number) => void;
   onResetDrawingRotation: () => void;
+  onTogglePanMode: () => void;
+  onPanViewport: (deltaPanX: number, deltaPanY: number) => void;
+  onResetViewportPan: () => void;
+}
+
+interface ActiveViewportPan {
+  pointerId: number;
+  pointerType: string;
+  lastX: number;
+  lastY: number;
 }
 
 export const DrawingPane: React.FC<DrawingPaneProps> = ({
@@ -82,12 +102,17 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   grid,
   view,
   canvasRefs,
+  isPanMode,
+  isSpacePanActive,
   onStrokeComplete,
   onPickColor,
   onToggleDrawingFlipH,
   onRotateDrawingStep,
   onChangeDrawingRotation,
   onResetDrawingRotation,
+  onTogglePanMode,
+  onPanViewport,
+  onResetViewportPan,
 }) => {
   const overlayContainerRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -96,9 +121,11 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   const eyedropperLoupeRef = useRef<HTMLDivElement | null>(null);
   const rotationPopoverRef = useRef<HTMLDivElement | null>(null);
   const rotationTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const viewportPanRef = useRef<ActiveViewportPan | null>(null);
 
   const [hiddenNotice, setHiddenNotice] = useState(false);
   const [showRotationPopover, setShowRotationPopover] = useState(false);
+  const [isViewportPanning, setIsViewportPanning] = useState(false);
   const noticeTimerRef = useRef<number | null>(null);
   const shortcuts = useShortcutConfig();
 
@@ -110,6 +137,9 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   const effectiveFlippedH = view.isFlippedH !== view.isDrawingFlippedH;
   const rotationDeg = view.drawingRotation;
   const isRotated = rotationDeg !== 0;
+  const isZoomedIn = view.zoom > 1;
+  const isPanned = view.panX !== 0 || view.panY !== 0;
+  const isHandPanReady = isZoomedIn && (isPanMode || isSpacePanActive);
 
   const handleHiddenLayerDrawAttempt = () => {
     setHiddenNotice(true);
@@ -191,26 +221,298 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     onHiddenLayerDrawAttempt: handleHiddenLayerDrawAttempt,
   });
 
+  const finalizeViewportPan = useCallback(() => {
+    const active = viewportPanRef.current;
+    if (!active) {
+      setIsViewportPanning(false);
+      return;
+    }
+
+    const container = overlayContainerRef.current;
+    if (container) {
+      try {
+        if (container.hasPointerCapture(active.pointerId)) {
+          container.releasePointerCapture(active.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    viewportPanRef.current = null;
+    setIsViewportPanning(false);
+  }, []);
+
+  const finalizeViewportPanRef = useRef(finalizeViewportPan);
+  finalizeViewportPanRef.current = finalizeViewportPan;
+
+  useEffect(() => {
+    if (!isZoomedIn) {
+      finalizeViewportPanRef.current();
+    }
+  }, [isZoomedIn]);
+
+  useEffect(() => {
+    if ((isHandPanReady || isViewportPanning) && cursorRingRef.current) {
+      cursorRingRef.current.style.opacity = '0';
+    }
+  }, [isHandPanReady, isViewportPanning]);
+
+  // 全体同期パン操作の枠外リリース／ウィンドウ切替セーフティネット
+  useEffect(() => {
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      const active = viewportPanRef.current;
+      if (
+        active &&
+        (e.pointerId === active.pointerId ||
+          (e.pointerType !== 'touch' && active.pointerType === e.pointerType))
+      ) {
+        finalizeViewportPanRef.current();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (viewportPanRef.current) {
+        finalizeViewportPanRef.current();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && viewportPanRef.current) {
+        finalizeViewportPanRef.current();
+      }
+    };
+
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (viewportPanRef.current) {
+        finalizeViewportPanRef.current();
+      }
+    };
+  }, []);
+
+  const handleSectionPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (!isZoomedIn) return;
+
+      const isMiddleMouse = e.pointerType === 'mouse' && e.button === 1;
+      const isPrimaryPointer =
+        e.pointerType === 'mouse'
+          ? e.button === 0
+          : e.pointerType === 'pen'
+            ? e.button !== 2
+            : true;
+      const allowHandDrag = isPrimaryPointer && isHandPanReady;
+
+      if (!isMiddleMouse && !allowHandDrag) return;
+
+      if (viewportPanRef.current) {
+        if (
+          viewportPanRef.current.pointerType === 'pen' &&
+          e.pointerType === 'touch'
+        ) {
+          return;
+        }
+        finalizeViewportPan();
+      }
+
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+
+      if (cursorRingRef.current) {
+        cursorRingRef.current.style.opacity = '0';
+      }
+
+      viewportPanRef.current = {
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        lastX: e.clientX,
+        lastY: e.clientY,
+      };
+      setIsViewportPanning(true);
+    },
+    [finalizeViewportPan, isHandPanReady, isZoomedIn]
+  );
+
+  const handleSectionPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const active = viewportPanRef.current;
+      if (!active) return;
+
+      if (
+        e.pointerType !== 'touch' &&
+        e.buttons === 0 &&
+        (active.pointerId === e.pointerId ||
+          active.pointerType === e.pointerType)
+      ) {
+        finalizeViewportPan();
+        return;
+      }
+
+      if (active.pointerId !== e.pointerId) return;
+
+      const stage = stageRef.current;
+      const stageW = stage?.offsetWidth || 1;
+      const stageH = stage?.offsetHeight || 1;
+      const deltaPanX = (e.clientX - active.lastX) / stageW;
+      const deltaPanY = (e.clientY - active.lastY) / stageH;
+
+      active.lastX = e.clientX;
+      active.lastY = e.clientY;
+      e.preventDefault();
+      onPanViewport(deltaPanX, deltaPanY);
+    },
+    [finalizeViewportPan, onPanViewport]
+  );
+
+  const handleSectionPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (viewportPanRef.current?.pointerId === e.pointerId) {
+        finalizeViewportPan();
+      }
+    },
+    [finalizeViewportPan]
+  );
+
+  const handleSectionLostPointerCapture = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (viewportPanRef.current?.pointerId === e.pointerId) {
+        finalizeViewportPan();
+      }
+    },
+    [finalizeViewportPan]
+  );
+
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (
+        isZoomedIn &&
+        (isHandPanReady || (e.pointerType === 'mouse' && e.button === 1))
+      ) {
+        return;
+      }
+      handlePointerDown(e);
+    },
+    [handlePointerDown, isHandPanReady, isZoomedIn]
+  );
+
+  const handleStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isHandPanReady || isViewportPanning) {
+        if (cursorRingRef.current) {
+          cursorRingRef.current.style.opacity = '0';
+        }
+        return;
+      }
+      handlePointerMove(e);
+    },
+    [handlePointerMove, isHandPanReady, isViewportPanning]
+  );
+
+  const transformParts: string[] = [];
+  if (isPanned) {
+    transformParts.push(`translate(${view.panX * 100}%, ${view.panY * 100}%)`);
+  }
+  if (isRotated) {
+    transformParts.push(`rotate(${rotationDeg}deg)`);
+  }
+
   const stageStyle = {
     '--canvas-ratio': String(canvasSize.aspectRatio),
     '--canvas-zoom': String(view.zoom),
     aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
     touchAction: 'none',
-    transform: isRotated ? `rotate(${rotationDeg}deg)` : undefined,
+    transform: transformParts.length > 0 ? transformParts.join(' ') : undefined,
     transformOrigin: 'center',
   } as React.CSSProperties;
 
   const formattedAngle = `${rotationDeg > 0 ? '+' : ''}${rotationDeg}°`;
+  const sectionCursorClass = isViewportPanning
+    ? 'touch-none cursor-grabbing'
+    : isHandPanReady
+      ? 'touch-none cursor-grab'
+      : '';
+  const stageCursorClass = isViewportPanning
+    ? 'cursor-grabbing'
+    : isHandPanReady
+      ? 'cursor-grab'
+      : 'cursor-crosshair';
 
   return (
     <section
       ref={overlayContainerRef}
       aria-label="描画エリア"
-      className="relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden p-3 sm:p-4"
+      onMouseDown={(e) => {
+        if (e.button === 1 && isZoomedIn) {
+          e.preventDefault();
+        }
+      }}
+      onPointerDown={handleSectionPointerDown}
+      onPointerMove={handleSectionPointerMove}
+      onPointerUp={handleSectionPointerUp}
+      onPointerCancel={handleSectionPointerUp}
+      onLostPointerCapture={handleSectionLostPointerCapture}
+      className={`relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden p-3 sm:p-4 ${sectionCursorClass}`}
     >
-      {/* 描画キャンバス専用の表示補助（回転・独立左右反転 / 非回転・描画イベント外に配置） */}
+      {/* 描画キャンバス専用の表示補助（拡大中の移動・回転・独立左右反転 / 非回転・描画イベント外に配置） */}
       {!view.isUiHidden && (
-        <div className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1.5">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-2.5 right-2.5 z-30 flex flex-wrap items-center justify-end gap-1.5"
+        >
+          {/* A案：100%超え拡大中のみ表示する控えめな手のひら移動トグル＆中央復帰 */}
+          {isZoomedIn && (
+            <div
+              role="group"
+              aria-label="拡大中の表示位置移動"
+              className={`flex h-9 items-center rounded-md border bg-[#252527]/88 p-0.5 backdrop-blur-md transition-colors ${
+                isPanMode || isSpacePanActive
+                  ? 'border-[#4f8ef7]/60 shadow-md'
+                  : 'border-white/14'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={onTogglePanMode}
+                aria-pressed={isPanMode}
+                title="表示位置をドラッグで移動（Space押しっぱなし／中ドラッグでも可・Escで解除）"
+                aria-label="手のひら移動モードを切り替え"
+                className={`flex h-8 items-center gap-1.5 rounded px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isPanMode || isSpacePanActive
+                    ? 'bg-[#4f8ef7]/22 text-[#8ec0ff]'
+                    : 'text-[#c8c8cc] hover:bg-white/[0.08] hover:text-white'
+                }`}
+              >
+                <Hand className="h-3.5 w-3.5 shrink-0" />
+                <span>移動</span>
+              </button>
+
+              {isPanned && (
+                <button
+                  type="button"
+                  onClick={onResetViewportPan}
+                  title="表示位置を中央へ戻す"
+                  aria-label="表示位置を中央へ戻す"
+                  className="ml-0.5 flex h-8 items-center gap-1 rounded px-2 text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap"
+                >
+                  <LocateFixed className="h-3.5 w-3.5 shrink-0" />
+                  <span>中央</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* A案：15°ステップ回転 ＋ 角度ポップオーバー（1°自由回転・リセット） */}
           <div className="relative">
             <div
@@ -367,14 +669,14 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
         <div
           ref={stageRef}
           style={stageStyle}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
           onLostPointerCapture={handleLostPointerCapture}
           onPointerLeave={handlePointerLeave}
           onContextMenu={(e) => e.preventDefault()}
-          className="stage-frame touch-none cursor-crosshair overflow-hidden rounded-[3px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.48)] ring-1 ring-black/20"
+          className={`stage-frame touch-none overflow-hidden rounded-[3px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.48)] ring-1 ring-black/20 ${stageCursorClass}`}
         >
           {/* レイヤー重ね合わせ＆左右反転・グレースケール同期ラッパー */}
           <div
