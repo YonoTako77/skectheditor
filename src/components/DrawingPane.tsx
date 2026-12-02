@@ -195,11 +195,14 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
 
   const {
     handlePointerDown,
+    handlePointerEnter,
     handlePointerMove,
     handlePointerUp,
     handlePointerCancel,
     handleLostPointerCapture,
     handlePointerLeave,
+    updateHoverPoint,
+    clearHoverPoint,
   } = useCanvasDrawing({
     canvasRefs,
     strokeBufferCanvasRef,
@@ -216,6 +219,10 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     isFlippedH: effectiveFlippedH,
     rotationDeg,
     isGrayscale: view.isGrayscale,
+    zoom: view.zoom,
+    panX: view.panX,
+    panY: view.panY,
+    isCursorSuppressed: isHandPanReady || isViewportPanning,
     onStrokeComplete,
     onPickColor,
     onHiddenLayerDrawAttempt: handleHiddenLayerDrawAttempt,
@@ -251,12 +258,6 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
       finalizeViewportPanRef.current();
     }
   }, [isZoomedIn]);
-
-  useEffect(() => {
-    if ((isHandPanReady || isViewportPanning) && cursorRingRef.current) {
-      cursorRingRef.current.style.opacity = '0';
-    }
-  }, [isHandPanReady, isViewportPanning]);
 
   // 全体同期パン操作の枠外リリース／ウィンドウ切替セーフティネット
   useEffect(() => {
@@ -370,19 +371,21 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
 
       active.lastX = e.clientX;
       active.lastY = e.clientY;
+      updateHoverPoint(e.clientX, e.clientY, e.pointerType);
       e.preventDefault();
       onPanViewport(deltaPanX, deltaPanY);
     },
-    [finalizeViewportPan, onPanViewport]
+    [finalizeViewportPan, onPanViewport, updateHoverPoint]
   );
 
   const handleSectionPointerUp = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
       if (viewportPanRef.current?.pointerId === e.pointerId) {
+        updateHoverPoint(e.clientX, e.clientY, e.pointerType);
         finalizeViewportPan();
       }
     },
-    [finalizeViewportPan]
+    [finalizeViewportPan, updateHoverPoint]
   );
 
   const handleSectionLostPointerCapture = useCallback(
@@ -410,14 +413,12 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   const handleStagePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (isHandPanReady || isViewportPanning) {
-        if (cursorRingRef.current) {
-          cursorRingRef.current.style.opacity = '0';
-        }
+        updateHoverPoint(e.clientX, e.clientY, e.pointerType);
         return;
       }
       handlePointerMove(e);
     },
-    [handlePointerMove, isHandPanReady, isViewportPanning]
+    [handlePointerMove, isHandPanReady, isViewportPanning, updateHoverPoint]
   );
 
   const transformParts: string[] = [];
@@ -463,6 +464,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
       onPointerUp={handleSectionPointerUp}
       onPointerCancel={handleSectionPointerUp}
       onLostPointerCapture={handleSectionLostPointerCapture}
+      onPointerLeave={clearHoverPoint}
       className={`relative flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden ${
         view.isUiHidden ? 'p-0' : 'p-3 sm:p-4'
       } ${sectionCursorClass}`}
@@ -672,6 +674,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
           ref={stageRef}
           style={stageStyle}
           onPointerDown={handleStagePointerDown}
+          onPointerEnter={handlePointerEnter}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}

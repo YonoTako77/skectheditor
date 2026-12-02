@@ -4,6 +4,8 @@ import {
   Eraser,
   Eye,
   Gauge,
+  Image as ImageIcon,
+  ImageOff,
   Layers,
   Paintbrush,
   Pen,
@@ -34,6 +36,7 @@ interface FocusQuickControlsProps {
   canRedo: boolean;
   layerCount: number;
   isLayerPanelOpen: boolean;
+  isReferenceHidden: boolean;
   layerTriggerRef: React.RefObject<HTMLButtonElement | null>;
   onChangeBrush: (patch: Partial<BrushConfig>) => void;
   onSelectColor: (hex: string) => void;
@@ -42,6 +45,7 @@ interface FocusQuickControlsProps {
   onRedo: () => void;
   onToggleLayerPanel: () => void;
   onCloseLayerPanel: () => void;
+  onToggleReferencePane: () => void;
   onRestoreUi: () => void;
 }
 
@@ -51,6 +55,7 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
   canRedo,
   layerCount,
   isLayerPanelOpen,
+  isReferenceHidden,
   layerTriggerRef,
   onChangeBrush,
   onSelectColor,
@@ -59,6 +64,7 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
   onRedo,
   onToggleLayerPanel,
   onCloseLayerPanel,
+  onToggleReferencePane,
   onRestoreUi,
 }) => {
   const shortcuts = useShortcutConfig();
@@ -228,6 +234,33 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
+        </button>
+
+        {/* 資料キャンバスの表示／非表示切替（常時利用可能） */}
+        <button
+          type="button"
+          onClick={onToggleReferencePane}
+          aria-pressed={isReferenceHidden}
+          aria-label={
+            isReferenceHidden ? '資料キャンバスを表示' : '資料キャンバスを非表示'
+          }
+          title={formatTooltipWithShortcut(
+            isReferenceHidden
+              ? '資料キャンバスを表示する'
+              : '資料キャンバスを非表示（描画キャンバスを拡大）',
+            shortcuts.toggleReferencePane
+          )}
+          className={`flex h-8 w-8 items-center justify-center rounded-md border shadow-md backdrop-blur-md transition-colors ${
+            isReferenceHidden
+              ? 'border-[#4f8ef7]/65 bg-[#4f8ef7]/25 text-[#8ec0ff]'
+              : 'border-white/14 bg-[#252527]/85 text-[#e5e5e5] hover:bg-[#323236] hover:text-white'
+          }`}
+        >
+          {isReferenceHidden ? (
+            <ImageOff className="h-3.5 w-3.5" />
+          ) : (
+            <ImageIcon className="h-3.5 w-3.5" />
+          )}
         </button>
 
         {/* UI表示復帰ボタン */}

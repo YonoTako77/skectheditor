@@ -105,7 +105,7 @@ export const StudyTimerPopover: React.FC<StudyTimerPopoverProps> = React.memo(
     return (
       <div
         ref={popoverRef}
-        className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-24 sm:translate-x-0 xl:right-36"
+        className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-44 sm:translate-x-0 xl:right-[230px]"
       >
         {/* ヘッダー */}
         <div className="flex items-center justify-between">

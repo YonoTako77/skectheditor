@@ -324,7 +324,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 xl:shrink-0 xl:flex-nowrap">
         {/* 描画ツール（ペン / 水彩 / 油彩 / 消しゴム / スポイト） */}
         <div
-          className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06]"
           role="group"
           aria-label="描画ツール"
         >
@@ -616,17 +616,21 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-hidden="true"
         />
 
-        {/* Undo / Redo */}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0">
+        {/* 履歴（Undo / Redo） */}
+        <div
+          className="ml-auto flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06] sm:ml-0"
+          role="group"
+          aria-label="履歴操作"
+        >
           <button
             type="button"
             onClick={onUndo}
             disabled={!canUndo}
             title={formatTooltipWithShortcut('元に戻す', shortcuts.undo)}
             aria-label="元に戻す"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 disabled:cursor-not-allowed disabled:opacity-30"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
-            <Undo2 className="h-4 w-4" />
+            <Undo2 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -634,9 +638,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             disabled={!canRedo}
             title={formatTooltipWithShortcut('やり直す', shortcuts.redo)}
             aria-label="やり直す"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5 disabled:cursor-not-allowed disabled:opacity-30"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
-            <Redo2 className="h-4 w-4" />
+            <Redo2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
@@ -646,11 +650,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         aria-hidden="true"
       />
 
-      {/* 2段目（xl以上は中央〜右側）：観察補助・レイアウト・倍率・タイマー・管理系 */}
-      <div className="flex flex-wrap items-center justify-between gap-1 border-t border-white/[0.06] pt-1.5 sm:gap-1.5 xl:min-w-0 xl:flex-1 xl:flex-nowrap xl:border-t-0 xl:pt-0">
-        {/* 観察補助・レイアウト・倍率・タイマー */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 xl:flex-nowrap">
-          <div className="flex items-center rounded-md bg-[#1b1b1d] p-0.5">
+      {/* 2段目（xl以上は中央〜右側）：観察補助 → 画面表示 → タイマー ｜ レイヤー ｜ 管理・設定 ｜ PNG保存 */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-1.5 xl:min-w-0 xl:flex-1 xl:flex-nowrap xl:border-t-0 xl:pt-0">
+        {/* 中央側：観察補助・画面表示・タイマー */}
+        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+          {/* 観察補助グループ（グリッド / 全体左右反転 / グレースケール） */}
+          <div
+            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06]"
+            role="group"
+            aria-label="観察補助"
+          >
             <button
               type="button"
               onClick={() => onChangeGrid({ visible: !grid.visible })}
@@ -690,143 +699,170 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             >
               <SlidersHorizontal className="h-3 w-3" />
             </button>
+
+            <span
+              className="mx-0.5 h-4 w-px shrink-0 bg-white/10"
+              aria-hidden="true"
+            />
+
+            <button
+              type="button"
+              onClick={onToggleFlipH}
+              title={formatTooltipWithShortcut(
+                '全体左右反転（資料＋描画）',
+                shortcuts.toggleFlipH
+              )}
+              aria-label="全体左右反転表示"
+              aria-pressed={view.isFlippedH}
+              className={`flex h-7 w-7 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium transition-colors sm:h-8 sm:w-auto sm:min-w-[32px] sm:px-2 xl:h-7.5 whitespace-nowrap ${
+                view.isFlippedH
+                  ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+                  : 'text-[#b4b4b8] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <FlipHorizontal2 className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">全体反転</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleGrayscale}
+              title={formatTooltipWithShortcut(
+                'グレースケール表示',
+                shortcuts.toggleGrayscale
+              )}
+              aria-label="グレースケール表示"
+              aria-pressed={view.isGrayscale}
+              className={`flex h-7 w-7 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium transition-colors sm:h-8 sm:w-auto sm:min-w-[32px] sm:px-2 xl:h-7.5 whitespace-nowrap ${
+                view.isGrayscale
+                  ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+                  : 'text-[#b4b4b8] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <Contrast className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">白黒</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleFlipH}
-            title={formatTooltipWithShortcut(
-              '全体左右反転（資料＋描画）',
-              shortcuts.toggleFlipH
-            )}
-            aria-label="全体左右反転表示"
-            aria-pressed={view.isFlippedH}
-            className={`flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
-              view.isFlippedH
-                ? 'bg-[#4f8ef7]/20 text-[#7db2ff] ring-1 ring-[#4f8ef7]/40'
-                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
-            }`}
+          {/* 画面表示グループ（レイアウト / 資料表示 / 表示倍率 / UI非表示） */}
+          <div
+            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06]"
+            role="group"
+            aria-label="画面表示"
           >
-            <FlipHorizontal2 className="h-4 w-4" />
-            <span className="hidden 2xl:inline">全体反転</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleLayout}
+              disabled={view.isReferenceHidden}
+              title={
+                view.isReferenceHidden
+                  ? '資料キャンバス表示中に切替可能'
+                  : formatTooltipWithShortcut(
+                      view.layout === 'horizontal'
+                        ? '縦並び（上下）へ切替'
+                        : '横並び（左右）へ切替',
+                      shortcuts.toggleLayout
+                    )
+              }
+              aria-label="2画面レイアウト切替"
+              className="flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium text-[#c4c4c8] transition-colors hover:bg-white/[0.06] hover:text-white sm:h-8 sm:w-auto sm:px-2 xl:h-7.5 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              {view.layout === 'horizontal' ? (
+                <>
+                  <Columns2 className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline xl:hidden 2xl:inline">
+                    左右
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Rows2 className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline xl:hidden 2xl:inline">
+                    上下
+                  </span>
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleGrayscale}
-            title={formatTooltipWithShortcut(
-              'グレースケール表示',
-              shortcuts.toggleGrayscale
-            )}
-            aria-label="グレースケール表示"
-            aria-pressed={view.isGrayscale}
-            className={`flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
-              view.isGrayscale
-                ? 'bg-[#4f8ef7]/20 text-[#7db2ff] ring-1 ring-[#4f8ef7]/40'
-                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
-            }`}
-          >
-            <Contrast className="h-4 w-4" />
-            <span className="hidden 2xl:inline">白黒</span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleReferencePane}
+              title={formatTooltipWithShortcut(
+                view.isReferenceHidden
+                  ? '資料キャンバスを表示する'
+                  : '資料キャンバスを非表示（描画キャンバスを拡大）',
+                shortcuts.toggleReferencePane
+              )}
+              aria-label={
+                view.isReferenceHidden
+                  ? '資料キャンバスを表示'
+                  : '資料キャンバスを非表示'
+              }
+              aria-pressed={view.isReferenceHidden}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium transition-colors sm:h-8 sm:w-auto sm:min-w-[32px] sm:px-2 xl:h-7.5 whitespace-nowrap ${
+                view.isReferenceHidden
+                  ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+                  : 'text-[#b4b4b8] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              {view.isReferenceHidden ? (
+                <ImageOff className="h-3.5 w-3.5" />
+              ) : (
+                <ImageIcon className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden 2xl:inline">資料</span>
+            </button>
+
+            <span
+              className="mx-0.5 h-4 w-px shrink-0 bg-white/10"
+              aria-hidden="true"
+            />
+
+            <button
+              ref={zoomTriggerRef}
+              type="button"
+              onClick={() => {
+                const next = !showZoomSettings;
+                closeAllPopovers();
+                setShowZoomSettings(next);
+              }}
+              title={`表示倍率 ${zoomPercent}%（25%〜200% / キー: ${formatShortcutBinding(
+                shortcuts.zoomOut
+              )} / ${formatShortcutBinding(
+                shortcuts.zoomIn
+              )} / ${formatShortcutBinding(shortcuts.zoomReset)}）`}
+              aria-label="表示倍率設定"
+              aria-expanded={showZoomSettings}
+              className={`flex h-7 shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-xs font-medium transition-colors sm:h-8 sm:px-2 xl:h-7.5 whitespace-nowrap ${
+                showZoomSettings || zoomPercent !== ZOOM_DEFAULT_PERCENT
+                  ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+                  : 'text-[#c8c8cc] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <Search className="hidden h-3.5 w-3.5 sm:block" />
+              <span className="font-mono-num text-[11px]">{zoomPercent}%</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              title={formatTooltipWithShortcut(
+                'UIを折りたたむ / 全画面表示',
+                shortcuts.toggleFocusMode
+              )}
+              aria-label="UIを非表示"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[#b4b4b8] transition-colors hover:bg-white/[0.06] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           <div
             className="hidden h-5 w-px shrink-0 bg-white/10 sm:block"
             aria-hidden="true"
           />
 
-          {/* レイアウト切替（左右 / 上下） */}
-          <button
-            type="button"
-            onClick={onToggleLayout}
-            disabled={view.isReferenceHidden}
-            title={
-              view.isReferenceHidden
-                ? '資料キャンバス表示中に切替可能'
-                : formatTooltipWithShortcut(
-                    view.layout === 'horizontal'
-                      ? '縦並び（上下）へ切替'
-                      : '横並び（左右）へ切替',
-                    shortcuts.toggleLayout
-                  )
-            }
-            aria-label="2画面レイアウト切替"
-            className="flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#c4c4c8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-35"
-          >
-            {view.layout === 'horizontal' ? (
-              <>
-                <Columns2 className="h-4 w-4" />
-                <span className="hidden md:inline xl:hidden 2xl:inline">
-                  左右
-                </span>
-              </>
-            ) : (
-              <>
-                <Rows2 className="h-4 w-4" />
-                <span className="hidden md:inline xl:hidden 2xl:inline">
-                  上下
-                </span>
-              </>
-            )}
-          </button>
-
-          {/* 資料キャンバスの表示／非表示（非表示時は描画キャンバスを拡大） */}
-          <button
-            type="button"
-            onClick={onToggleReferencePane}
-            title={formatTooltipWithShortcut(
-              view.isReferenceHidden
-                ? '資料キャンバスを表示する'
-                : '資料キャンバスを非表示（描画キャンバスを拡大）',
-              shortcuts.toggleReferencePane
-            )}
-            aria-label={
-              view.isReferenceHidden
-                ? '資料キャンバスを表示'
-                : '資料キャンバスを非表示'
-            }
-            aria-pressed={view.isReferenceHidden}
-            className={`flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors sm:h-9 sm:w-auto sm:min-w-[34px] sm:px-2 xl:h-8.5 whitespace-nowrap ${
-              view.isReferenceHidden
-                ? 'bg-[#4f8ef7]/20 text-[#7db2ff] ring-1 ring-[#4f8ef7]/40'
-                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
-            }`}
-          >
-            {view.isReferenceHidden ? (
-              <ImageOff className="h-4 w-4" />
-            ) : (
-              <ImageIcon className="h-4 w-4" />
-            )}
-            <span className="hidden 2xl:inline">資料</span>
-          </button>
-
-          {/* 表示倍率（資料・描画同時：25%〜200%） */}
-          <button
-            ref={zoomTriggerRef}
-            type="button"
-            onClick={() => {
-              const next = !showZoomSettings;
-              closeAllPopovers();
-              setShowZoomSettings(next);
-            }}
-            title={`表示倍率 ${zoomPercent}%（25%〜200% / キー: ${formatShortcutBinding(
-              shortcuts.zoomOut
-            )} / ${formatShortcutBinding(
-              shortcuts.zoomIn
-            )} / ${formatShortcutBinding(shortcuts.zoomReset)}）`}
-            aria-label="表示倍率設定"
-            aria-expanded={showZoomSettings}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 sm:px-2 xl:h-8.5 whitespace-nowrap ${
-              showZoomSettings || zoomPercent !== ZOOM_DEFAULT_PERCENT
-                ? 'border-[#4f8ef7]/50 bg-[#4f8ef7]/20 text-[#7db2ff]'
-                : 'border-white/10 bg-[#1b1b1d] text-[#c8c8cc] hover:bg-white/[0.08] hover:text-white'
-            }`}
-          >
-            <Search className="hidden h-3.5 w-3.5 sm:block" />
-            <span className="font-mono-num text-[11px]">{zoomPercent}%</span>
-          </button>
-
-          {/* タイマー（カウントダウン / ストップウォッチ・独立更新） */}
+          {/* 練習タイマー（カウントダウン / ストップウォッチ・独立更新） */}
           <StudyTimerTrigger
             triggerRef={timerTriggerRef}
             isOpen={showTimerSettings}
@@ -838,8 +874,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           />
         </div>
 
-        {/* 右側：レイヤー・ショートカット設定・フォーカスモード・新規・PWAインストール・PNG保存 */}
-        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+        {/* 右側：レイヤー ｜ キャンバス管理・設定 ｜ PNG保存（主アクション右端固定） */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {/* レイヤーパネル開閉 */}
           <button
             type="button"
             onClick={onToggleLayerPanel}
@@ -849,13 +886,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             )}
             aria-label="レイヤーパネル"
             aria-pressed={isLayerPanelOpen}
-            className={`flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 xl:h-8.5 whitespace-nowrap ${
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 xl:h-8.5 whitespace-nowrap ${
               isLayerPanelOpen
-                ? 'bg-white/12 text-white'
-                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
+                ? 'border-white/20 bg-white/14 text-white'
+                : 'border-white/10 bg-[#1b1b1d] text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
             }`}
           >
-            <Layers className="h-4 w-4" />
+            <Layers className="h-3.5 w-3.5" />
             <span className="hidden md:inline xl:hidden 2xl:inline">
               レイヤー
             </span>
@@ -864,64 +901,71 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              closeAllPopovers();
-              onOpenShortcuts();
-            }}
-            title="キーボードショートカット設定"
-            aria-label="キーボードショートカット設定"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5"
+          <div
+            className="hidden h-5 w-px shrink-0 bg-white/10 sm:block"
+            aria-hidden="true"
+          />
+
+          {/* キャンバス管理・設定グループ（サイズ変更 / 新規 / ショートカット / PWA） */}
+          <div
+            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06]"
+            role="group"
+            aria-label="キャンバス管理と設定"
           >
-            <Keyboard className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeAllPopovers();
+                onOpenCanvasSize();
+              }}
+              title={`キャンバスサイズを変更（現在 ${canvasSize.width} × ${canvasSize.height} px）`}
+              aria-label="キャンバスサイズを変更"
+              className="flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.06] hover:text-white sm:h-8 sm:w-auto sm:px-2 xl:h-7.5 whitespace-nowrap"
+            >
+              <Scaling className="h-3.5 w-3.5 shrink-0" />
+              <span className="font-mono-num hidden text-[11px] 2xl:inline">
+                {canvasSize.width}×{canvasSize.height}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleFocusMode}
-            title={formatTooltipWithShortcut(
-              'UIを折りたたむ / フォーカスモード',
-              shortcuts.toggleFocusMode
-            )}
-            aria-label="UIを非表示"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-9 xl:h-8.5 xl:w-8.5"
-          >
-            <EyeOff className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeAllPopovers();
+                onRequestResetWorkspace();
+              }}
+              title="新規キャンバス（描画内容と資料を初期化）"
+              aria-label="新規キャンバス"
+              className="flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.06] hover:text-white sm:h-8 sm:w-auto sm:px-2 xl:h-7.5 whitespace-nowrap"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              <span className="hidden md:inline xl:hidden 2xl:inline">
+                新規
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              closeAllPopovers();
-              onOpenCanvasSize();
-            }}
-            title={`キャンバスサイズを変更（現在 ${canvasSize.width} × ${canvasSize.height} px）`}
-            aria-label="キャンバスサイズを変更"
-            className="flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap"
-          >
-            <Scaling className="h-4 w-4 shrink-0" />
-            <span className="font-mono-num hidden text-[11px] 2xl:inline">
-              {canvasSize.width}×{canvasSize.height}
-            </span>
-          </button>
+            <span
+              className="mx-0.5 h-4 w-px shrink-0 bg-white/10"
+              aria-hidden="true"
+            />
 
-          <button
-            type="button"
-            onClick={() => {
-              closeAllPopovers();
-              onRequestResetWorkspace();
-            }}
-            title="新規キャンバス（描画内容と資料を初期化）"
-            aria-label="新規キャンバス"
-            className="flex h-8 w-8 items-center justify-center gap-1.5 rounded-md text-xs font-medium text-[#b4b4b8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-9 sm:w-auto sm:px-2 xl:h-8.5 whitespace-nowrap"
-          >
-            <FilePlus2 className="h-4 w-4" />
-            <span className="hidden md:inline xl:hidden 2xl:inline">新規</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeAllPopovers();
+                onOpenShortcuts();
+              }}
+              title="キーボードショートカット設定"
+              aria-label="キーボードショートカット設定"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[#b4b4b8] transition-colors hover:bg-white/[0.06] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
 
-          <PWAInstallButton />
+            <PWAInstallButton />
+          </div>
 
+          {/* 主アクション：PNG保存（右端固定） */}
           <button
             ref={exportTriggerRef}
             type="button"
@@ -933,7 +977,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             title="PNG画像の保存形式を選択"
             aria-expanded={showExportMenu}
             aria-haspopup="menu"
-            className="flex h-8 items-center gap-1 rounded-md bg-[#4f8ef7] px-2 text-xs font-medium text-white transition-colors hover:bg-[#3b7de8] sm:h-9 sm:gap-1.5 sm:px-2.5 xl:h-8.5 whitespace-nowrap"
+            className="flex h-8 shrink-0 items-center gap-1 rounded-md bg-[#4f8ef7] px-2 text-xs font-medium text-white transition-colors hover:bg-[#3b7de8] sm:h-9 sm:gap-1.5 sm:px-2.5 xl:h-8.5 whitespace-nowrap"
           >
             <Download className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">PNG保存</span>
@@ -1388,7 +1432,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {showZoomSettings && (
         <div
           ref={zoomPopoverRef}
-          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-36 sm:translate-x-0 xl:right-52"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-40 sm:translate-x-0 xl:left-auto xl:right-[300px]"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">
@@ -1488,7 +1532,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {showGridSettings && (
         <div
           ref={gridPopoverRef}
-          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-3 sm:translate-x-0 xl:left-auto xl:right-64"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-3 sm:translate-x-0 xl:left-auto xl:right-[440px]"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">

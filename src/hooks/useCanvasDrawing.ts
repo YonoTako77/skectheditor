@@ -1,4 +1,10 @@
-import React, { MutableRefObject, useCallback, useEffect, useRef } from 'react';
+import React, {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import {
   BrushConfig,
   CanvasRefs,
@@ -52,6 +58,10 @@ interface UseCanvasDrawingOptions {
   isFlippedH: boolean;
   rotationDeg?: number;
   isGrayscale: boolean;
+  zoom?: number;
+  panX?: number;
+  panY?: number;
+  isCursorSuppressed?: boolean;
   onStrokeComplete: (entry: HistoryEntry) => void;
   onPickColor: (hex: string, commit: boolean) => void;
   onHiddenLayerDrawAttempt?: () => void;
@@ -73,6 +83,10 @@ export function useCanvasDrawing({
   isFlippedH,
   rotationDeg = 0,
   isGrayscale,
+  zoom = 1,
+  panX = 0,
+  panY = 0,
+  isCursorSuppressed = false,
   onStrokeComplete,
   onPickColor,
   onHiddenLayerDrawAttempt,
@@ -80,6 +94,9 @@ export function useCanvasDrawing({
   const isDrawingRef = useRef(false);
   const isSamplingRef = useRef(false);
   const lastSampledHexRef = useRef<string | null>(null);
+  const lastHoverPointRef = useRef<{ clientX: number; clientY: number } | null>(
+    null
+  );
   const activePointerIdRef = useRef<number | null>(null);
   const activePointerTypeRef = useRef<string | null>(null);
   const activeStrokeLayerIdRef = useRef<string | null>(null);
@@ -182,20 +199,21 @@ export function useCanvasDrawing({
       const container = overlayContainerRef?.current ?? stage;
       if (!ring || !stage || !container) return;
 
-      if (!visible || brush.tool === 'eyedropper') {
+      if (!visible || isCursorSuppressed || brush.tool === 'eyedropper') {
         ring.style.opacity = '0';
         return;
       }
 
       const activeCanvas = canvasRefs.current.layerCanvases.get(activeLayerId);
+      const logicalWidth = activeCanvas?.width || canvasSize.width;
       const cssW = stage.offsetWidth || stage.getBoundingClientRect().width;
-      if (!activeCanvas || cssW <= 0) {
+      if (logicalWidth <= 0 || cssW <= 0) {
         ring.style.opacity = '0';
         return;
       }
 
       const containerRect = container.getBoundingClientRect();
-      const displayScale = cssW / activeCanvas.width;
+      const displayScale = cssW / logicalWidth;
       const diameter = Math.max(4, brush.size * displayScale);
       const relX = clientX - containerRect.left;
       const relY = clientY - containerRect.top;
@@ -212,11 +230,108 @@ export function useCanvasDrawing({
       brush.size,
       brush.tool,
       canvasRefs,
+      canvasSize.width,
       cursorRingRef,
+      isCursorSuppressed,
       overlayContainerRef,
       stageRef,
     ]
   );
+
+  const isPointInsideStage = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      const pt = getStageCanvasPoint(
+        clientX,
+        clientY,
+        canvasSize.width,
+        canvasSize.height
+      );
+      if (!pt) return false;
+      return (
+        pt.x >= 0 &&
+        pt.x <= canvasSize.width &&
+        pt.y >= 0 &&
+        pt.y <= canvasSize.height
+      );
+    },
+    [canvasSize.height, canvasSize.width, getStageCanvasPoint]
+  );
+
+  const syncCursorPreview = useCallback(() => {
+    const hoverPoint = lastHoverPointRef.current;
+    if (!hoverPoint || isCursorSuppressed) {
+      updateCursorPreview(0, 0, false);
+      return;
+    }
+
+    if (
+      !isDrawingRef.current &&
+      !isPointInsideStage(hoverPoint.clientX, hoverPoint.clientY)
+    ) {
+      updateCursorPreview(0, 0, false);
+      return;
+    }
+
+    updateCursorPreview(hoverPoint.clientX, hoverPoint.clientY, true);
+  }, [isCursorSuppressed, isPointInsideStage, updateCursorPreview]);
+
+  const syncCursorPreviewRef = useRef(syncCursorPreview);
+  syncCursorPreviewRef.current = syncCursorPreview;
+
+  // ブラシサイズ・ツール・倍率・移動・回転・パン抑制の変化時にポインタ静止中でもリングを即時更新
+  useLayoutEffect(() => {
+    syncCursorPreview();
+  }, [
+    syncCursorPreview,
+    zoom,
+    panX,
+    panY,
+    rotationDeg,
+    canvasSize.width,
+    canvasSize.height,
+  ]);
+
+  // UI表示切替・資料表示切替・ウィンドウリサイズ等でキャンバス表示寸法が変わった場合も即時追従
+  useEffect(() => {
+    const stage = stageRef.current;
+    const container = overlayContainerRef?.current ?? null;
+
+    const handleResize = () => {
+      syncCursorPreviewRef.current();
+    };
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(handleResize);
+      if (stage) observer.observe(stage);
+      if (container && container !== stage) observer.observe(container);
+    }
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [overlayContainerRef, stageRef]);
+
+  const updateHoverPoint = useCallback(
+    (clientX: number, clientY: number, pointerType: string) => {
+      if (pointerType === 'touch') {
+        lastHoverPointRef.current = null;
+        updateCursorPreview(0, 0, false);
+        return;
+      }
+
+      lastHoverPointRef.current = { clientX, clientY };
+      updateCursorPreview(clientX, clientY, true);
+    },
+    [updateCursorPreview]
+  );
+
+  const clearHoverPoint = useCallback(() => {
+    lastHoverPointRef.current = null;
+    updateCursorPreview(0, 0, false);
+  }, [updateCursorPreview]);
 
   const sampleAtClientPoint = useCallback(
     (clientX: number, clientY: number, commit: boolean) => {
@@ -496,16 +611,23 @@ export function useCanvasDrawing({
     };
 
     const handleWindowBlur = () => {
+      lastHoverPointRef.current = null;
+      if (cursorRingRef.current) {
+        cursorRingRef.current.style.opacity = '0';
+      }
       if (!isDrawingRef.current && !isSamplingRef.current) return;
       finalizeAnyRef.current();
     };
 
     const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'hidden' &&
-        (isDrawingRef.current || isSamplingRef.current)
-      ) {
-        finalizeAnyRef.current();
+      if (document.visibilityState === 'hidden') {
+        lastHoverPointRef.current = null;
+        if (cursorRingRef.current) {
+          cursorRingRef.current.style.opacity = '0';
+        }
+        if (isDrawingRef.current || isSamplingRef.current) {
+          finalizeAnyRef.current();
+        }
       }
     };
 
@@ -530,6 +652,13 @@ export function useCanvasDrawing({
       // マウスは左クリックのみ、ペンの右クリック側サイドボタンは無視
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (e.pointerType === 'pen' && e.button === 2) return;
+
+      if (e.pointerType === 'touch') {
+        lastHoverPointRef.current = null;
+        updateCursorPreview(0, 0, false);
+      } else {
+        lastHoverPointRef.current = { clientX: e.clientX, clientY: e.clientY };
+      }
 
       // スポイトツール時は描画・履歴保存を行わず合成色を抽出
       if (brush.tool === 'eyedropper') {
@@ -734,19 +863,20 @@ export function useCanvasDrawing({
           activePointerTypeRef.current === e.pointerType)
       ) {
         finalizeAnyActiveInteraction();
-        updateCursorPreview(e.clientX, e.clientY, true);
+        updateHoverPoint(e.clientX, e.clientY, e.pointerType);
         return;
       }
 
       if (isSamplingRef.current && activePointerIdRef.current === e.pointerId) {
         e.preventDefault();
+        if (e.pointerType !== 'touch') {
+          lastHoverPointRef.current = { clientX: e.clientX, clientY: e.clientY };
+        }
         sampleAtClientPoint(e.clientX, e.clientY, false);
         return;
       }
 
-      if (e.pointerType !== 'touch') {
-        updateCursorPreview(e.clientX, e.clientY, true);
-      }
+      updateHoverPoint(e.clientX, e.clientY, e.pointerType);
 
       if (!isDrawingRef.current || activePointerIdRef.current !== e.pointerId) {
         return;
@@ -952,7 +1082,7 @@ export function useCanvasDrawing({
       rotationDeg,
       sampleAtClientPoint,
       strokeBufferCanvasRef,
-      updateCursorPreview,
+      updateHoverPoint,
     ]
   );
 
@@ -986,19 +1116,29 @@ export function useCanvasDrawing({
     [finalizeAnyActiveInteraction]
   );
 
+  const handlePointerEnter = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      updateHoverPoint(e.clientX, e.clientY, e.pointerType);
+    },
+    [updateHoverPoint]
+  );
+
   const handlePointerLeave = useCallback(() => {
-    updateCursorPreview(0, 0, false);
+    clearHoverPoint();
     if (!isSamplingRef.current) {
       updateEyedropperLoupe(0, 0, null, false);
     }
-  }, [updateCursorPreview, updateEyedropperLoupe]);
+  }, [clearHoverPoint, updateEyedropperLoupe]);
 
   return {
     handlePointerDown,
+    handlePointerEnter,
     handlePointerMove,
     handlePointerUp: finishStroke,
     handlePointerCancel: finishStroke,
     handleLostPointerCapture,
     handlePointerLeave,
+    updateHoverPoint,
+    clearHoverPoint,
   };
 }

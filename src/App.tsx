@@ -1970,7 +1970,7 @@ export default function App() {
         )}
       </div>
 
-      {/* フォーカスモード時の極小クイック操作（A案：Undo/Redo・ブラシ・レイヤー・UI表示） */}
+      {/* フォーカスモード時の極小クイック操作（A案：Undo/Redo・ブラシ・レイヤー・資料表示・UI表示） */}
       {state.view.isUiHidden && (
         <FocusQuickControls
           brush={state.brush}
@@ -1978,6 +1978,7 @@ export default function App() {
           canRedo={state.canRedo}
           layerCount={state.layers.length}
           isLayerPanelOpen={isFocusLayerPanelOpen}
+          isReferenceHidden={state.view.isReferenceHidden}
           layerTriggerRef={focusLayerTriggerRef}
           onChangeBrush={handleChangeBrush}
           onSelectColor={handleSelectColor}
@@ -1986,6 +1987,7 @@ export default function App() {
           onRedo={handleRedo}
           onToggleLayerPanel={() => setIsFocusLayerPanelOpen((prev) => !prev)}
           onCloseLayerPanel={() => setIsFocusLayerPanelOpen(false)}
+          onToggleReferencePane={handleToggleReferencePane}
           onRestoreUi={handleToggleFocusMode}
         />
       )}

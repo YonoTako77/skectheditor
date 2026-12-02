@@ -19,7 +19,7 @@ export const PWAInstallButton: React.FC = () => {
         }}
         title="アプリとしてインストール（URLバー非表示）"
         aria-label="アプリとしてインストール"
-        className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.06] px-2 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-white/[0.12] sm:h-9 2xl:px-2.5 whitespace-nowrap"
+        className="flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-white/[0.08] sm:h-8 sm:w-auto sm:px-2 xl:h-7.5 whitespace-nowrap"
       >
         <Download className="h-3.5 w-3.5 text-[#4f8ef7]" />
         <span className="hidden 2xl:inline">アプリ化</span>
@@ -35,7 +35,7 @@ export const PWAInstallButton: React.FC = () => {
           onClick={() => setShowIOSGuide(true)}
           title="ホーム画面に追加して全画面で使用"
           aria-label="ホーム画面に追加"
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.06] px-2 text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-white/[0.12] sm:h-9 2xl:px-2.5 whitespace-nowrap"
+          className="flex h-7 w-7 shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-xs font-medium text-[#e5e5e5] transition-colors hover:bg-white/[0.08] sm:h-8 sm:w-auto sm:px-2 xl:h-7.5 whitespace-nowrap"
         >
           <Share className="h-3.5 w-3.5 text-[#4f8ef7]" />
           <span className="hidden 2xl:inline">ホームに追加</span>
