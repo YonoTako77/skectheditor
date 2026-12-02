@@ -136,7 +136,9 @@ export function useShortcuts({
           break;
         case 'selectEyedropper':
           e.preventDefault();
-          onSelectEyedropper();
+          if (!e.repeat) {
+            onSelectEyedropper();
+          }
           break;
         case 'brushSizeDown':
           if (onAdjustBrushSize) {

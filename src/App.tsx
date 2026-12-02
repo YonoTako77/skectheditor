@@ -13,6 +13,7 @@ import {
   CanvasResizeMode,
   DrawingToolType,
   ExportMode,
+  EyedropperSamplerHandle,
   GridConfig,
   GridStyle,
   HistoryEntry,
@@ -343,6 +344,11 @@ export default function App() {
   const layerCounterRef = useRef<number>(1);
   const currentRefUrlRef = useRef<string | null>(null);
   const currentRefBlobRef = useRef<Blob | null>(null);
+  const lastPointerPosRef = useRef<{ clientX: number; clientY: number } | null>(
+    null
+  );
+  const referenceEyedropperRef = useRef<EyedropperSamplerHandle | null>(null);
+  const drawingEyedropperRef = useRef<EyedropperSamplerHandle | null>(null);
 
   // IndexedDB 差分自動保存・復元管理用Ref
   const latestStateRef = useRef<InternalAppState>(state);
@@ -1807,6 +1813,75 @@ export default function App() {
     };
   }, [state.view.isUiHidden, isFocusLayerPanelOpen, isAnyModalOpen]);
 
+  // スポイトショートカット即時実行用のグローバルポインタ座標追跡（マウス／ペンのみ）
+  useEffect(() => {
+    const handlePointerTrack = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        lastPointerPosRef.current = null;
+        return;
+      }
+      lastPointerPosRef.current = { clientX: e.clientX, clientY: e.clientY };
+    };
+
+    const handleClearPointer = () => {
+      lastPointerPosRef.current = null;
+    };
+
+    const handleWindowMouseOut = (e: MouseEvent) => {
+      if (!e.relatedTarget) {
+        lastPointerPosRef.current = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        lastPointerPosRef.current = null;
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerTrack, { passive: true });
+    window.addEventListener('pointerdown', handlePointerTrack, { passive: true });
+    window.addEventListener('mouseout', handleWindowMouseOut);
+    window.addEventListener('blur', handleClearPointer);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerTrack);
+      window.removeEventListener('pointerdown', handlePointerTrack);
+      window.removeEventListener('mouseout', handleWindowMouseOut);
+      window.removeEventListener('blur', handleClearPointer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
+  const handleTriggerEyedropperShortcut = useCallback(() => {
+    const pos = lastPointerPosRef.current;
+    if (pos) {
+      if (
+        drawingEyedropperRef.current?.sampleAtClientPoint(
+          pos.clientX,
+          pos.clientY
+        )
+      ) {
+        referenceEyedropperRef.current?.hideLoupe();
+        return;
+      }
+
+      if (
+        !latestStateRef.current.view.isReferenceHidden &&
+        referenceEyedropperRef.current?.sampleAtClientPoint(
+          pos.clientX,
+          pos.clientY
+        )
+      ) {
+        drawingEyedropperRef.current?.hideLoupe();
+        return;
+      }
+    }
+
+    // キャンバス外・UI上・タッチ直後などは従来のスポイトツールへフォールバック切替
+    handleChangeBrush({ tool: 'eyedropper' });
+  }, [handleChangeBrush]);
+
   // キーボードショートカット登録
   useShortcuts({
     disabled: isAnyModalOpen,
@@ -1814,7 +1889,7 @@ export default function App() {
     onSelectWatercolor: () => handleChangeBrush({ tool: 'watercolor' }),
     onSelectOil: () => handleChangeBrush({ tool: 'oil' }),
     onSelectEraser: () => handleChangeBrush({ tool: 'eraser' }),
-    onSelectEyedropper: () => handleChangeBrush({ tool: 'eyedropper' }),
+    onSelectEyedropper: handleTriggerEyedropperShortcut,
     onTogglePressure: () =>
       handleChangeBrush({
         pressureEnabled: !latestStateRef.current.brush.pressureEnabled,
@@ -1915,6 +1990,7 @@ export default function App() {
                 state.view.zoom > 1 && (isPanMode || isSpacePanActive)
               }
               isSpacePanActive={state.view.zoom > 1 && isSpacePanActive}
+              eyedropperSamplerRef={referenceEyedropperRef}
               onSelectFile={(file) => {
                 void handleReferenceFile(file);
               }}
@@ -1934,6 +2010,7 @@ export default function App() {
             grid={state.grid}
             view={state.view}
             canvasRefs={canvasRefs}
+            eyedropperSamplerRef={drawingEyedropperRef}
             isPanMode={state.view.zoom > 1 && isPanMode}
             isSpacePanActive={state.view.zoom > 1 && isSpacePanActive}
             onStrokeComplete={handleStrokeComplete}

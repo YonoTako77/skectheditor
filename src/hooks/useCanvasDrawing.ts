@@ -94,6 +94,7 @@ export function useCanvasDrawing({
   const isDrawingRef = useRef(false);
   const isSamplingRef = useRef(false);
   const lastSampledHexRef = useRef<string | null>(null);
+  const loupeFlashTimerRef = useRef<number | null>(null);
   const lastHoverPointRef = useRef<{ clientX: number; clientY: number } | null>(
     null
   );
@@ -333,6 +334,34 @@ export function useCanvasDrawing({
     updateCursorPreview(0, 0, false);
   }, [updateCursorPreview]);
 
+  const clearLoupeFlashTimer = useCallback(() => {
+    if (loupeFlashTimerRef.current !== null) {
+      window.clearTimeout(loupeFlashTimerRef.current);
+      loupeFlashTimerRef.current = null;
+    }
+  }, []);
+
+  const hideEyedropperLoupe = useCallback(() => {
+    clearLoupeFlashTimer();
+    if (!isSamplingRef.current) {
+      updateEyedropperLoupe(0, 0, null, false);
+    }
+  }, [clearLoupeFlashTimer, updateEyedropperLoupe]);
+
+  const flashEyedropperLoupe = useCallback(
+    (clientX: number, clientY: number, hex: string) => {
+      clearLoupeFlashTimer();
+      updateEyedropperLoupe(clientX, clientY, hex, true);
+      loupeFlashTimerRef.current = window.setTimeout(() => {
+        loupeFlashTimerRef.current = null;
+        if (!isSamplingRef.current) {
+          updateEyedropperLoupe(0, 0, null, false);
+        }
+      }, 700);
+    },
+    [clearLoupeFlashTimer, updateEyedropperLoupe]
+  );
+
   const sampleAtClientPoint = useCallback(
     (clientX: number, clientY: number, commit: boolean) => {
       const pt = getStageCanvasPoint(
@@ -366,6 +395,51 @@ export function useCanvasDrawing({
       layers,
       onPickColor,
       updateEyedropperLoupe,
+    ]
+  );
+
+  const sampleColorImmediately = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      const stage = stageRef.current;
+      if (!stage) return false;
+
+      const hit = document.elementFromPoint(clientX, clientY);
+      if (!hit || !stage.contains(hit)) return false;
+      if (!isPointInsideStage(clientX, clientY)) return false;
+
+      const pt = getStageCanvasPoint(
+        clientX,
+        clientY,
+        canvasSize.width,
+        canvasSize.height
+      );
+      if (!pt) return false;
+
+      const hex = sampleDrawingColor(
+        layers,
+        canvasRefs.current.layerCanvases,
+        canvasSize,
+        pt.x,
+        pt.y,
+        isGrayscale
+      );
+      if (!hex) return false;
+
+      lastSampledHexRef.current = hex;
+      flashEyedropperLoupe(clientX, clientY, hex);
+      onPickColor(hex, true);
+      return true;
+    },
+    [
+      canvasRefs,
+      canvasSize,
+      flashEyedropperLoupe,
+      getStageCanvasPoint,
+      isGrayscale,
+      isPointInsideStage,
+      layers,
+      onPickColor,
+      stageRef,
     ]
   );
 
@@ -615,6 +689,13 @@ export function useCanvasDrawing({
       if (cursorRingRef.current) {
         cursorRingRef.current.style.opacity = '0';
       }
+      if (loupeFlashTimerRef.current !== null) {
+        window.clearTimeout(loupeFlashTimerRef.current);
+        loupeFlashTimerRef.current = null;
+      }
+      if (!isSamplingRef.current && eyedropperLoupeRef?.current) {
+        eyedropperLoupeRef.current.style.opacity = '0';
+      }
       if (!isDrawingRef.current && !isSamplingRef.current) return;
       finalizeAnyRef.current();
     };
@@ -624,6 +705,13 @@ export function useCanvasDrawing({
         lastHoverPointRef.current = null;
         if (cursorRingRef.current) {
           cursorRingRef.current.style.opacity = '0';
+        }
+        if (loupeFlashTimerRef.current !== null) {
+          window.clearTimeout(loupeFlashTimerRef.current);
+          loupeFlashTimerRef.current = null;
+        }
+        if (!isSamplingRef.current && eyedropperLoupeRef?.current) {
+          eyedropperLoupeRef.current.style.opacity = '0';
         }
         if (isDrawingRef.current || isSamplingRef.current) {
           finalizeAnyRef.current();
@@ -641,17 +729,26 @@ export function useCanvasDrawing({
       window.removeEventListener('pointercancel', handleWindowPointerEnd);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (loupeFlashTimerRef.current !== null) {
+        window.clearTimeout(loupeFlashTimerRef.current);
+        loupeFlashTimerRef.current = null;
+      }
       if (isDrawingRef.current || isSamplingRef.current) {
         finalizeAnyRef.current();
       }
     };
-  }, []);
+  }, [cursorRingRef, eyedropperLoupeRef]);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       // マウスは左クリックのみ、ペンの右クリック側サイドボタンは無視
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (e.pointerType === 'pen' && e.button === 2) return;
+
+      clearLoupeFlashTimer();
+      if (brush.tool !== 'eyedropper') {
+        updateEyedropperLoupe(0, 0, null, false);
+      }
 
       if (e.pointerType === 'touch') {
         lastHoverPointRef.current = null;
@@ -838,6 +935,7 @@ export function useCanvasDrawing({
       brush.tool,
       brush.watercolorEdge,
       canvasRefs,
+      clearLoupeFlashTimer,
       finalizeDrawingStroke,
       finalizeSampling,
       getCanvasPoint,
@@ -849,6 +947,7 @@ export function useCanvasDrawing({
       sampleAtClientPoint,
       strokeBufferCanvasRef,
       updateCursorPreview,
+      updateEyedropperLoupe,
     ]
   );
 
@@ -1125,7 +1224,7 @@ export function useCanvasDrawing({
 
   const handlePointerLeave = useCallback(() => {
     clearHoverPoint();
-    if (!isSamplingRef.current) {
+    if (!isSamplingRef.current && loupeFlashTimerRef.current === null) {
       updateEyedropperLoupe(0, 0, null, false);
     }
   }, [clearHoverPoint, updateEyedropperLoupe]);
@@ -1140,5 +1239,7 @@ export function useCanvasDrawing({
     handlePointerLeave,
     updateHoverPoint,
     clearHoverPoint,
+    sampleColorImmediately,
+    hideEyedropperLoupe,
   };
 }

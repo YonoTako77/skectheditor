@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  MutableRefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Check,
   ImagePlus,
@@ -12,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   CanvasSize,
+  EyedropperSamplerHandle,
   GridConfig,
   ReferenceImage,
   ReferenceTransform,
@@ -43,6 +50,7 @@ interface ReferencePaneProps {
   isEyedropperActive: boolean;
   isViewportPanActive: boolean;
   isSpacePanActive: boolean;
+  eyedropperSamplerRef?: MutableRefObject<EyedropperSamplerHandle | null>;
   onSelectFile: (file: File) => void;
   onClearReference: () => void;
   onPickColor: (hex: string, commit: boolean) => void;
@@ -71,6 +79,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
   isEyedropperActive,
   isViewportPanActive,
   isSpacePanActive,
+  eyedropperSamplerRef,
   onSelectFile,
   onClearReference,
   onPickColor,
@@ -88,6 +97,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
   const refStageRef = useRef<HTMLDivElement | null>(null);
   const refPixelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const eyedropperLoupeRef = useRef<HTMLDivElement | null>(null);
+  const loupeFlashTimerRef = useRef<number | null>(null);
 
   // スポイト用ポインタ状態
   const isSamplingRef = useRef(false);
@@ -305,6 +315,34 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     []
   );
 
+  const clearLoupeFlashTimer = useCallback(() => {
+    if (loupeFlashTimerRef.current !== null) {
+      window.clearTimeout(loupeFlashTimerRef.current);
+      loupeFlashTimerRef.current = null;
+    }
+  }, []);
+
+  const hideEyedropperLoupe = useCallback(() => {
+    clearLoupeFlashTimer();
+    if (!isSamplingRef.current) {
+      updateEyedropperLoupe(0, 0, null, false);
+    }
+  }, [clearLoupeFlashTimer, updateEyedropperLoupe]);
+
+  const flashEyedropperLoupe = useCallback(
+    (clientX: number, clientY: number, hex: string) => {
+      clearLoupeFlashTimer();
+      updateEyedropperLoupe(clientX, clientY, hex, true);
+      loupeFlashTimerRef.current = window.setTimeout(() => {
+        loupeFlashTimerRef.current = null;
+        if (!isSamplingRef.current) {
+          updateEyedropperLoupe(0, 0, null, false);
+        }
+      }, 700);
+    },
+    [clearLoupeFlashTimer, updateEyedropperLoupe]
+  );
+
   const sampleAtClientPoint = useCallback(
     (clientX: number, clientY: number, commit: boolean) => {
       const stage = refStageRef.current;
@@ -347,6 +385,66 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     },
     [onPickColor, updateEyedropperLoupe, view.isFlippedH, view.isGrayscale]
   );
+
+  const sampleColorImmediately = useCallback(
+    (clientX: number, clientY: number): boolean => {
+      const stage = refStageRef.current;
+      const refCanvas = refPixelCanvasRef.current;
+      if (!reference.url || !stage || !refCanvas) return false;
+
+      const hit = document.elementFromPoint(clientX, clientY);
+      if (!hit || !stage.contains(hit)) return false;
+
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+
+      const stageX = (clientX - rect.left) / rect.width;
+      const stageY = (clientY - rect.top) / rect.height;
+      const containRect = getNormalizedContainRect(
+        refCanvas.width,
+        refCanvas.height,
+        rect.width,
+        rect.height
+      );
+      const uv = stagePointToReferenceImageUv(
+        stageX,
+        stageY,
+        transformRef.current,
+        view.isFlippedH,
+        containRect
+      );
+      if (!uv) return false;
+
+      const x = uv.u * refCanvas.width;
+      const y = uv.v * refCanvas.height;
+
+      const hex = sampleReferenceColor(refCanvas, x, y, view.isGrayscale);
+      if (!hex) return false;
+
+      lastSampledHexRef.current = hex;
+      flashEyedropperLoupe(clientX, clientY, hex);
+      onPickColor(hex, true);
+      return true;
+    },
+    [
+      flashEyedropperLoupe,
+      onPickColor,
+      reference.url,
+      view.isFlippedH,
+      view.isGrayscale,
+    ]
+  );
+
+  useEffect(() => {
+    if (!eyedropperSamplerRef) return;
+    eyedropperSamplerRef.current = {
+      sampleAtClientPoint: sampleColorImmediately,
+      hideLoupe: hideEyedropperLoupe,
+    };
+    return () => {
+      eyedropperSamplerRef.current = null;
+    };
+  }, [eyedropperSamplerRef, hideEyedropperLoupe, sampleColorImmediately]);
 
   const finalizeReferenceSampling = useCallback(
     (commitPoint?: { clientX: number; clientY: number }) => {
@@ -439,6 +537,13 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
     };
 
     const handleWindowBlur = () => {
+      if (loupeFlashTimerRef.current !== null) {
+        window.clearTimeout(loupeFlashTimerRef.current);
+        loupeFlashTimerRef.current = null;
+      }
+      if (!isSamplingRef.current && eyedropperLoupeRef.current) {
+        eyedropperLoupeRef.current.style.opacity = '0';
+      }
       if (isSamplingRef.current) {
         finalizeReferenceSamplingRef.current();
       }
@@ -452,6 +557,13 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        if (loupeFlashTimerRef.current !== null) {
+          window.clearTimeout(loupeFlashTimerRef.current);
+          loupeFlashTimerRef.current = null;
+        }
+        if (!isSamplingRef.current && eyedropperLoupeRef.current) {
+          eyedropperLoupeRef.current.style.opacity = '0';
+        }
         if (isSamplingRef.current) {
           finalizeReferenceSamplingRef.current();
         }
@@ -473,6 +585,10 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       window.removeEventListener('pointercancel', handleWindowPointerEnd);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (loupeFlashTimerRef.current !== null) {
+        window.clearTimeout(loupeFlashTimerRef.current);
+        loupeFlashTimerRef.current = null;
+      }
       if (isSamplingRef.current) {
         finalizeReferenceSamplingRef.current();
       }
@@ -630,6 +746,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       // 拡大・移動モード OFF：スポイト選択中のみ色抽出を実行
       if (!isEyedropperActive) return;
 
+      clearLoupeFlashTimer();
       if (isSamplingRef.current) {
         if (activePointerTypeRef.current === 'pen' && e.pointerType === 'touch') {
           return;
@@ -651,6 +768,7 @@ export const ReferencePane: React.FC<ReferencePaneProps> = ({
       sampleAtClientPoint(e.clientX, e.clientY, false);
     },
     [
+      clearLoupeFlashTimer,
       finalizeReferencePan,
       finalizeReferenceSampling,
       isEyedropperActive,

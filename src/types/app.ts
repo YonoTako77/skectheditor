@@ -128,3 +128,8 @@ export interface PendingReferenceLoad {
   nextCanvasSize: CanvasSize;
   hasDrawing: boolean;
 }
+
+export interface EyedropperSamplerHandle {
+  sampleAtClientPoint: (clientX: number, clientY: number) => boolean;
+  hideLoupe: () => void;
+}

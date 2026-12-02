@@ -18,6 +18,7 @@ import {
   BrushConfig,
   CanvasRefs,
   CanvasSize,
+  EyedropperSamplerHandle,
   GridConfig,
   HistoryEntry,
   LayerMeta,
@@ -74,6 +75,7 @@ interface DrawingPaneProps {
   grid: GridConfig;
   view: ViewConfig;
   canvasRefs: MutableRefObject<CanvasRefs>;
+  eyedropperSamplerRef?: MutableRefObject<EyedropperSamplerHandle | null>;
   isPanMode: boolean;
   isSpacePanActive: boolean;
   onStrokeComplete: (entry: HistoryEntry) => void;
@@ -102,6 +104,7 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   grid,
   view,
   canvasRefs,
+  eyedropperSamplerRef,
   isPanMode,
   isSpacePanActive,
   onStrokeComplete,
@@ -203,6 +206,8 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     handlePointerLeave,
     updateHoverPoint,
     clearHoverPoint,
+    sampleColorImmediately,
+    hideEyedropperLoupe,
   } = useCanvasDrawing({
     canvasRefs,
     strokeBufferCanvasRef,
@@ -227,6 +232,17 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     onPickColor,
     onHiddenLayerDrawAttempt: handleHiddenLayerDrawAttempt,
   });
+
+  useEffect(() => {
+    if (!eyedropperSamplerRef) return;
+    eyedropperSamplerRef.current = {
+      sampleAtClientPoint: sampleColorImmediately,
+      hideLoupe: hideEyedropperLoupe,
+    };
+    return () => {
+      eyedropperSamplerRef.current = null;
+    };
+  }, [eyedropperSamplerRef, hideEyedropperLoupe, sampleColorImmediately]);
 
   const finalizeViewportPan = useCallback(() => {
     const active = viewportPanRef.current;
