@@ -1840,7 +1840,7 @@ export default function App() {
       {/* メイン領域：2ペインワークスペース + レイヤーパネル */}
       <div
         className={`relative isolate z-0 flex min-h-0 flex-1 overflow-hidden ${
-          state.view.isUiHidden ? 'safe-area-inset' : ''
+          state.view.isUiHidden ? 'safe-area-inset' : 'safe-area-workspace'
         }`}
       >
         <main
@@ -1944,7 +1944,7 @@ export default function App() {
 
       {/* オフライン状態通知（オフライン時のみ表示） */}
       {!isOnline && (
-        <div className="fixed bottom-3 left-3 z-40 flex items-center gap-2 rounded-lg border border-amber-400/30 bg-[#252527]/95 px-3 py-1.5 text-xs text-amber-300 shadow-lg backdrop-blur-md">
+        <div className="safe-corner-bl fixed z-40 flex items-center gap-2 rounded-lg border border-amber-400/30 bg-[#252527]/95 px-3 py-1.5 text-xs text-amber-300 shadow-lg backdrop-blur-md">
           <WifiOff className="h-3.5 w-3.5" />
           <span>オフライン動作中</span>
         </div>

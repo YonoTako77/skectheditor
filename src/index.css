@@ -117,12 +117,55 @@ input[type='range'].studio-slider::-moz-range-thumb {
   font-variant-numeric: tabular-nums;
 }
 
-/* Focus mode: edge-to-edge canvas fit respecting notched device safe areas */
+/* Safe-area utilities for iPhone / iPad (PWA & notched displays) */
 .safe-area-inset {
   padding-top: env(safe-area-inset-top, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-area-header {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-area-workspace {
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@media (max-width: 1023px) {
+  .safe-area-overlay-drawer {
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+.toolbar-popover-bounds {
+  max-height: calc(
+    100dvh - 116px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+  );
+  max-width: calc(
+    100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+  );
+}
+
+.timer-toast-offset {
+  top: calc(env(safe-area-inset-top, 0px) + 96px);
+}
+
+@media (min-width: 1280px) {
+  .timer-toast-offset {
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
+  }
+}
+
+.safe-corner-bl {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  left: calc(env(safe-area-inset-left, 0px) + 12px);
 }
 
 .focus-corner-tr {

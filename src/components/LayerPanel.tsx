@@ -393,7 +393,7 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
   return (
     <aside
       aria-label="レイヤーパネル"
-      className="absolute top-0 right-0 z-30 flex h-full w-[264px] shrink-0 flex-col border-l border-white/[0.08] bg-[#252527]/96 backdrop-blur-md lg:static lg:bg-[#252527]"
+      className="safe-area-overlay-drawer absolute top-0 right-0 z-30 flex h-full w-[264px] shrink-0 flex-col border-l border-white/[0.08] bg-[#252527]/96 backdrop-blur-md lg:static lg:bg-[#252527]"
     >
       {/* ヘッダー */}
       <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">

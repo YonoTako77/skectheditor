@@ -105,7 +105,7 @@ export const StudyTimerPopover: React.FC<StudyTimerPopoverProps> = React.memo(
     return (
       <div
         ref={popoverRef}
-        className="studio-scroll absolute top-full left-1/2 z-50 mt-1.5 max-h-[calc(100dvh-116px)] w-72 max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-24 sm:translate-x-0 xl:right-36"
+        className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-24 sm:translate-x-0 xl:right-36"
       >
         {/* ヘッダー */}
         <div className="flex items-center justify-between">
@@ -394,7 +394,7 @@ export const StudyTimerOverlay: React.FC<StudyTimerOverlayProps> = React.memo(
             role="status"
             aria-live="polite"
             className={`fixed left-1/2 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 items-center gap-2 rounded-xl border border-amber-400/40 bg-[#252527]/95 px-3 py-2 text-xs text-[#f4f4f6] shadow-2xl backdrop-blur-md whitespace-nowrap ${
-              isUiHidden ? 'focus-top-center' : 'top-[96px] xl:top-[64px]'
+              isUiHidden ? 'focus-top-center' : 'timer-toast-offset'
             }`}
           >
             <Bell className="h-3.5 w-3.5 shrink-0 text-amber-300" />

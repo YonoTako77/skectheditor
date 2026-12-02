@@ -318,8 +318,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   };
 
   return (
-    <header className="relative z-40 flex shrink-0 flex-col gap-1.5 border-b border-white/[0.08] bg-[#252527]/95 px-2 py-1.5 backdrop-blur-md sm:px-3 xl:h-[54px] xl:flex-row xl:items-center xl:justify-between xl:gap-1.5 xl:py-0">
-      {/* 1段目（xl以上は左側）：描画ツール・色・太さ/詳細・筆圧・Undo/Redo */}
+    <header className="safe-area-header relative z-40 shrink-0 border-b border-white/[0.08] bg-[#252527]/95 backdrop-blur-md">
+      <div className="flex flex-col gap-1.5 px-2 py-1.5 sm:px-3 xl:h-[54px] xl:flex-row xl:items-center xl:justify-between xl:gap-1.5 xl:py-0">
+        {/* 1段目（xl以上は左側）：描画ツール・色・太さ/詳細・筆圧・Undo/Redo */}
       <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 xl:shrink-0 xl:flex-nowrap">
         {/* 描画ツール（ペン / 水彩 / 油彩 / 消しゴム / スポイト） */}
         <div
@@ -940,12 +941,13 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </button>
         </div>
       </div>
+      </div>
 
       {/* 狭幅用：カラーパレットポップオーバー（< md） */}
       {showColorPalette && (
         <div
           ref={colorPopoverRef}
-          className="studio-scroll absolute top-full left-1/2 z-50 mt-1.5 max-h-[calc(100dvh-116px)] w-64 max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-32 sm:translate-x-0"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-64 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-32 sm:translate-x-0"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">描画色</span>
@@ -1007,7 +1009,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {showBrushSettings && isActiveDrawingTool && (
         <div
           ref={brushPopoverRef}
-          className="studio-scroll absolute top-full left-1/2 z-50 mt-1.5 max-h-[calc(100dvh-116px)] w-72 max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-40 sm:translate-x-0"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-40 sm:translate-x-0"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">
@@ -1318,7 +1320,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           ref={exportMenuRef}
           role="menu"
           aria-label="PNG保存形式"
-          className="absolute top-full right-2 z-50 mt-1.5 w-72 max-w-[calc(100vw-16px)] rounded-xl border border-white/12 bg-[#252527] p-2.5 shadow-2xl sm:right-3"
+          className="studio-scroll toolbar-popover-bounds absolute top-full right-2 z-50 mt-1.5 w-72 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-2.5 shadow-2xl sm:right-3"
         >
           <div className="px-2 py-1 text-[11px] font-medium text-[#9e9e9e]">
             PNG保存形式を選択
@@ -1386,7 +1388,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {showZoomSettings && (
         <div
           ref={zoomPopoverRef}
-          className="studio-scroll absolute top-full left-1/2 z-50 mt-1.5 max-h-[calc(100dvh-116px)] w-72 max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-36 sm:translate-x-0 xl:right-52"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-auto sm:right-36 sm:translate-x-0 xl:right-52"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">
@@ -1486,7 +1488,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       {showGridSettings && (
         <div
           ref={gridPopoverRef}
-          className="studio-scroll absolute top-full left-1/2 z-50 mt-1.5 max-h-[calc(100dvh-116px)] w-72 max-w-[calc(100vw-16px)] -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-3 sm:translate-x-0 xl:left-auto xl:right-64"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-72 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-3 sm:translate-x-0 xl:left-auto xl:right-64"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#e5e5e5]">
