@@ -181,3 +181,18 @@ input[type='range'].studio-slider::-moz-range-thumb {
 .focus-top-center {
   top: calc(env(safe-area-inset-top, 0px) + 6px);
 }
+
+.focus-popover-bounds {
+  max-height: calc(
+    100dvh - 56px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+  );
+  max-width: calc(
+    100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
+  );
+}
+
+.focus-overlay-drawer {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

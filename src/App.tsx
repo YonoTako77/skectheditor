@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Eye, WifiOff } from 'lucide-react';
+import { WifiOff } from 'lucide-react';
 import {
   AppState,
   BrushConfig,
@@ -68,6 +68,7 @@ import { ResetConfirmModal } from './components/ResetConfirmModal';
 import { CanvasSizeModal } from './components/CanvasSizeModal';
 import { ShortcutModal } from './components/ShortcutModal';
 import { StudyTimerOverlay } from './components/StudyTimer';
+import { FocusQuickControls } from './components/FocusQuickControls';
 
 const AUTO_SAVE_DEBOUNCE_MS = 850;
 const MIN_CANVAS_ZOOM = 0.25;
@@ -306,8 +307,11 @@ export default function App() {
   const [canvasSizeModalHasDrawing, setCanvasSizeModalHasDrawing] =
     useState(false);
   const [isShortcutModalOpen, setIsShortcutModalOpen] = useState(false);
+  const [isFocusLayerPanelOpen, setIsFocusLayerPanelOpen] = useState(false);
   const [isPanMode, setIsPanMode] = useState(false);
   const [isSpacePanActive, setIsSpacePanActive] = useState(false);
+  const focusLayerPanelRef = useRef<HTMLElement | null>(null);
+  const focusLayerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const shortcuts = useShortcutConfig();
   const [restoreRevision, setRestoreRevision] = useState(0);
   const [thumbnailVersions, setThumbnailVersions] = useState<
@@ -1766,6 +1770,43 @@ export default function App() {
     };
   }, [state.view.zoom, isAnyModalOpen, isSpaceBoundToShortcut]);
 
+  // UI再表示時はフォーカス用オーバーレイレイヤーパネルを閉じる
+  useEffect(() => {
+    if (!state.view.isUiHidden) {
+      setIsFocusLayerPanelOpen(false);
+    }
+  }, [state.view.isUiHidden]);
+
+  // フォーカス用オーバーレイレイヤーパネルの枠外タップ／Esc閉じ
+  useEffect(() => {
+    if (!state.view.isUiHidden || !isFocusLayerPanelOpen || isAnyModalOpen) {
+      return;
+    }
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        focusLayerPanelRef.current &&
+        !focusLayerPanelRef.current.contains(target) &&
+        (!focusLayerTriggerRef.current ||
+          !focusLayerTriggerRef.current.contains(target))
+      ) {
+        setIsFocusLayerPanelOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setIsFocusLayerPanelOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [state.view.isUiHidden, isFocusLayerPanelOpen, isAnyModalOpen]);
+
   // キーボードショートカット登録
   useShortcuts({
     disabled: isAnyModalOpen,
@@ -1792,7 +1833,13 @@ export default function App() {
     onToggleLayout: handleToggleLayout,
     onToggleReferencePane: handleToggleReferencePane,
     onToggleFocusMode: handleToggleFocusMode,
-    onToggleLayerPanel: () => setIsLayerPanelOpen((prev) => !prev),
+    onToggleLayerPanel: () => {
+      if (latestStateRef.current.view.isUiHidden) {
+        setIsFocusLayerPanelOpen((prev) => !prev);
+      } else {
+        setIsLayerPanelOpen((prev) => !prev);
+      }
+    },
     onToggleTimer: studyTimerActions.toggle,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -1923,20 +1970,47 @@ export default function App() {
         )}
       </div>
 
-      {/* フォーカスモード時のUI復帰ボタン（A案：極小アイコンボタン＋半透明待機） */}
+      {/* フォーカスモード時の極小クイック操作（A案：Undo/Redo・ブラシ・レイヤー・UI表示） */}
       {state.view.isUiHidden && (
-        <button
-          type="button"
-          onClick={handleToggleFocusMode}
-          title={formatTooltipWithShortcut(
-            'UIを表示する',
-            shortcuts.toggleFocusMode
-          )}
-          aria-label="UIを表示する"
-          className="focus-corner-tr fixed z-40 flex h-8 w-8 items-center justify-center rounded-md border border-white/14 bg-[#252527]/85 text-[#4f8ef7] opacity-45 shadow-md backdrop-blur-md transition-[opacity,background-color,color] duration-150 hover:bg-[#323236] hover:text-[#7db2ff] hover:opacity-100 focus-visible:opacity-100 active:opacity-100"
-        >
-          <Eye className="h-3.5 w-3.5" />
-        </button>
+        <FocusQuickControls
+          brush={state.brush}
+          canUndo={state.canUndo}
+          canRedo={state.canRedo}
+          layerCount={state.layers.length}
+          isLayerPanelOpen={isFocusLayerPanelOpen}
+          layerTriggerRef={focusLayerTriggerRef}
+          onChangeBrush={handleChangeBrush}
+          onSelectColor={handleSelectColor}
+          onResetBrushPreset={handleResetBrushPreset}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onToggleLayerPanel={() => setIsFocusLayerPanelOpen((prev) => !prev)}
+          onCloseLayerPanel={() => setIsFocusLayerPanelOpen(false)}
+          onRestoreUi={handleToggleFocusMode}
+        />
+      )}
+
+      {/* フォーカスモード時のオーバーレイ版レイヤーパネル（キャンバスサイズを維持） */}
+      {state.view.isUiHidden && isFocusLayerPanelOpen && (
+        <LayerPanel
+          overlayOnly
+          containerRef={focusLayerPanelRef}
+          layers={state.layers}
+          activeLayerId={state.activeLayerId}
+          canvasSize={state.canvasSize}
+          canvasRefs={canvasRefs}
+          thumbnailVersions={thumbnailVersions}
+          onSelectLayer={handleSelectLayer}
+          onAddLayer={handleAddLayer}
+          onDeleteLayer={handleDeleteLayer}
+          onToggleVisibility={handleToggleLayerVisibility}
+          onChangeOpacity={handleChangeLayerOpacity}
+          onClearLayer={handleClearLayer}
+          onRenameLayer={handleRenameLayer}
+          onMoveLayer={handleMoveLayer}
+          onMergeDown={handleMergeDownLayer}
+          onClose={() => setIsFocusLayerPanelOpen(false)}
+        />
       )}
 
       {/* フォーカスモード時の動作中タイマー極小バッジ ＆ 控えめな終了通知（独立レンダリング） */}

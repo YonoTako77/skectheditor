@@ -328,6 +328,8 @@ interface LayerPanelProps {
   canvasSize: CanvasSize;
   canvasRefs: MutableRefObject<CanvasRefs>;
   thumbnailVersions: Record<string, number>;
+  overlayOnly?: boolean;
+  containerRef?: React.RefObject<HTMLElement | null>;
   onSelectLayer: (id: string) => void;
   onAddLayer: () => void;
   onDeleteLayer: (id: string) => void;
@@ -346,6 +348,8 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
   canvasSize,
   canvasRefs,
   thumbnailVersions,
+  overlayOnly = false,
+  containerRef,
   onSelectLayer,
   onAddLayer,
   onDeleteLayer,
@@ -392,8 +396,13 @@ export const LayerPanel: React.FC<LayerPanelProps> = ({
 
   return (
     <aside
+      ref={containerRef}
       aria-label="レイヤーパネル"
-      className="safe-area-overlay-drawer absolute top-0 right-0 z-30 flex h-full w-[264px] shrink-0 flex-col border-l border-white/[0.08] bg-[#252527]/96 backdrop-blur-md lg:static lg:bg-[#252527]"
+      className={
+        overlayOnly
+          ? 'focus-overlay-drawer fixed top-0 right-0 bottom-0 z-50 flex w-[264px] max-w-[calc(100vw-24px)] shrink-0 flex-col border-l border-white/12 bg-[#252527]/95 shadow-2xl backdrop-blur-md'
+          : 'safe-area-overlay-drawer absolute top-0 right-0 z-30 flex h-full w-[264px] shrink-0 flex-col border-l border-white/[0.08] bg-[#252527]/96 backdrop-blur-md lg:static lg:bg-[#252527]'
+      }
     >
       {/* ヘッダー */}
       <div className="flex items-center justify-between border-b border-white/[0.08] px-3.5 py-2.5">
