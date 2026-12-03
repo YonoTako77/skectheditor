@@ -15,14 +15,19 @@ import {
 } from '../types/app';
 import { sampleDrawingColor } from '../utils/canvasUtils';
 import {
+  applyPressureCurve,
   applyWatercolorEdgeEffect,
   createOilStrokeState,
+  drawSmoothVariableFlowQuad,
+  drawSmoothVariableWidthQuad,
   isPaintTool,
   OilStrokeState,
+  sampleQuadraticBezierCurve,
   stampOilDot,
   stampOilSegment,
   stampWatercolorDot,
   stampWatercolorSegment,
+  VariableFlowStrokeState,
   WatercolorStrokeState,
 } from '../utils/brushEngine';
 
@@ -33,13 +38,27 @@ interface Point {
 
 interface StrokeDynamics {
   width: number;
+  opacityFactor: number;
   pressureNorm: number;
   isStylusPressureActive: boolean;
 }
 
-const MIN_PEN_PRESSURE_RATIO = 0.15;
-const MIN_PAINT_PRESSURE_RATIO = 0.45;
-const PRESSURE_SMOOTHING = 0.35;
+interface CachedStageMetrics {
+  stageLeft: number;
+  stageTop: number;
+  stageRectWidth: number;
+  stageRectHeight: number;
+  cssW: number;
+  cssH: number;
+  cx: number;
+  cy: number;
+  cos: number;
+  sin: number;
+  containerLeft: number;
+  containerTop: number;
+}
+
+const PRESSURE_SMOOTHING = 0.42;
 const DEFAULT_START_PRESSURE = 0.35;
 
 interface UseCanvasDrawingOptions {
@@ -98,6 +117,8 @@ export function useCanvasDrawing({
   const lastHoverPointRef = useRef<{ clientX: number; clientY: number } | null>(
     null
   );
+  const strokeStageMetricsRef = useRef<CachedStageMetrics | null>(null);
+
   const activePointerIdRef = useRef<number | null>(null);
   const activePointerTypeRef = useRef<string | null>(null);
   const activeStrokeLayerIdRef = useRef<string | null>(null);
@@ -105,6 +126,8 @@ export function useCanvasDrawing({
   const activeStrokeColorRef = useRef<string>('#141414');
   const activeStrokeOpacityRef = useRef<number>(1);
   const activeStrokeMixRef = useRef<number>(0.6);
+  const activeStrokeStabilizerRef = useRef<number>(0);
+  const activeStrokePressureOpacityRef = useRef<boolean>(false);
   const activeStrokeWatercolorEdgeRef = useRef<boolean>(true);
   const activeStrokeOilDryBrushRef = useRef<boolean>(true);
   const activeStrokeOilCanvasTextureRef = useRef<boolean>(true);
@@ -112,57 +135,97 @@ export function useCanvasDrawing({
   const strokeFlippedHRef = useRef<boolean>(isFlippedH);
   const strokeRotationDegRef = useRef<number>(rotationDeg);
   const beforeImageDataRef = useRef<ImageData | null>(null);
+
   const lastPointRef = useRef<Point | null>(null);
   const lastMidPointRef = useRef<Point | null>(null);
+  const stabilizedPointRef = useRef<Point | null>(null);
+  const lastRawPointRef = useRef<Point | null>(null);
   const lastPressureRef = useRef<number>(0.5);
   const lastStrokeWidthRef = useRef<number>(brush.size);
+  const lastStrokeOpacityFactorRef = useRef<number>(1);
+  const variableFlowStateRef = useRef<VariableFlowStrokeState>({
+    distanceRemainder: 0,
+  });
   const oilStateRef = useRef<OilStrokeState | null>(null);
   const watercolorStateRef = useRef<WatercolorStrokeState | null>(null);
 
-  const getStageCanvasPoint = useCallback(
-    (clientX: number, clientY: number, width: number, height: number): Point | null => {
-      const stage = stageRef.current;
-      if (!stage) return null;
+  const captureStageMetrics = useCallback((): CachedStageMetrics | null => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const container = overlayContainerRef?.current ?? stage;
+    const stageRect = stage.getBoundingClientRect();
+    const cssW = stage.offsetWidth || stageRect.width;
+    const cssH = stage.offsetHeight || stageRect.height;
+    if (cssW <= 0 || cssH <= 0) return null;
+    const containerRect = container.getBoundingClientRect();
+    const rad = (rotationDeg * Math.PI) / 180;
+    return {
+      stageLeft: stageRect.left,
+      stageTop: stageRect.top,
+      stageRectWidth: stageRect.width,
+      stageRectHeight: stageRect.height,
+      cssW,
+      cssH,
+      cx: stageRect.left + stageRect.width / 2,
+      cy: stageRect.top + stageRect.height / 2,
+      cos: Math.cos(rad),
+      sin: Math.sin(rad),
+      containerLeft: containerRect.left,
+      containerTop: containerRect.top,
+    };
+  }, [overlayContainerRef, rotationDeg, stageRef]);
 
-      const rect = stage.getBoundingClientRect();
-      const cssW = stage.offsetWidth || rect.width;
-      const cssH = stage.offsetHeight || rect.height;
-      if (cssW <= 0 || cssH <= 0) return null;
+  const getStageCanvasPoint = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      width: number,
+      height: number,
+      cachedMetrics?: CachedStageMetrics | null
+    ): Point | null => {
+      const m = cachedMetrics ?? captureStageMetrics();
+      if (!m) return null;
 
       let localX: number;
       let localY: number;
 
       if (rotationDeg === 0) {
-        localX = clientX - rect.left;
-        localY = clientY - rect.top;
+        localX = clientX - m.stageLeft;
+        localY = clientY - m.stageTop;
       } else {
         // 回転後の外接矩形中心と未回転の論理CSS寸法から厳密な2D逆回転で算出
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const dx = clientX - cx;
-        const dy = clientY - cy;
-        const rad = (rotationDeg * Math.PI) / 180;
-        const cos = Math.cos(rad);
-        const sin = Math.sin(rad);
-        const rx = dx * cos + dy * sin;
-        const ry = -dx * sin + dy * cos;
-        localX = rx + cssW / 2;
-        localY = ry + cssH / 2;
+        const dx = clientX - m.cx;
+        const dy = clientY - m.cy;
+        const rx = dx * m.cos + dy * m.sin;
+        const ry = -dx * m.sin + dy * m.cos;
+        localX = rx + m.cssW / 2;
+        localY = ry + m.cssH / 2;
       }
 
-      const rawX = (localX / cssW) * width;
-      const y = (localY / cssH) * height;
+      const rawX = (localX / m.cssW) * width;
+      const y = (localY / m.cssH) * height;
 
       // 左右反転表示中も見た目の位置そのままに操作できるようX座標を反転補正
       const x = isFlippedH ? width - rawX : rawX;
       return { x, y };
     },
-    [isFlippedH, rotationDeg, stageRef]
+    [captureStageMetrics, isFlippedH, rotationDeg]
   );
 
   const getCanvasPoint = useCallback(
-    (clientX: number, clientY: number, canvas: HTMLCanvasElement): Point | null =>
-      getStageCanvasPoint(clientX, clientY, canvas.width, canvas.height),
+    (
+      clientX: number,
+      clientY: number,
+      canvas: HTMLCanvasElement,
+      cachedMetrics?: CachedStageMetrics | null
+    ): Point | null =>
+      getStageCanvasPoint(
+        clientX,
+        clientY,
+        canvas.width,
+        canvas.height,
+        cachedMetrics
+      ),
     [getStageCanvasPoint]
   );
 
@@ -207,17 +270,26 @@ export function useCanvasDrawing({
 
       const activeCanvas = canvasRefs.current.layerCanvases.get(activeLayerId);
       const logicalWidth = activeCanvas?.width || canvasSize.width;
-      const cssW = stage.offsetWidth || stage.getBoundingClientRect().width;
+      const cached = isDrawingRef.current ? strokeStageMetricsRef.current : null;
+      const cssW = cached
+        ? cached.cssW
+        : stage.offsetWidth || stage.getBoundingClientRect().width;
       if (logicalWidth <= 0 || cssW <= 0) {
         ring.style.opacity = '0';
         return;
       }
 
-      const containerRect = container.getBoundingClientRect();
+      const containerLeft = cached
+        ? cached.containerLeft
+        : container.getBoundingClientRect().left;
+      const containerTop = cached
+        ? cached.containerTop
+        : container.getBoundingClientRect().top;
+
       const displayScale = cssW / logicalWidth;
       const diameter = Math.max(4, brush.size * displayScale);
-      const relX = clientX - containerRect.left;
-      const relY = clientY - containerRect.top;
+      const relX = clientX - containerLeft;
+      const relY = clientY - containerTop;
 
       ring.style.opacity = '1';
       ring.style.width = `${diameter}px`;
@@ -298,6 +370,9 @@ export function useCanvasDrawing({
     const container = overlayContainerRef?.current ?? null;
 
     const handleResize = () => {
+      if (isDrawingRef.current) {
+        strokeStageMetricsRef.current = null;
+      }
       syncCursorPreviewRef.current();
     };
 
@@ -450,11 +525,14 @@ export function useCanvasDrawing({
       rawPressure: number,
       isStart: boolean
     ): StrokeDynamics => {
-      // 筆圧OFF・消しゴム・スタイラスペン以外（マウス/指タッチ）は設定サイズを等倍維持
-      if (!brush.pressureEnabled || !isPaintTool(tool) || pointerType !== 'pen') {
-        lastStrokeWidthRef.current = brush.size;
+      const isToolPressureEligible =
+        isPaintTool(tool) || (tool === 'eraser' && brush.eraserPressureEnabled);
+
+      // 筆圧OFF・対象外ツール・スタイラス以外（マウス/指タッチ）は設定値を等倍維持
+      if (!brush.pressureEnabled || !isToolPressureEligible || pointerType !== 'pen') {
         return {
           width: brush.size,
+          opacityFactor: 1,
           pressureNorm: 1,
           isStylusPressureActive: false,
         };
@@ -472,19 +550,47 @@ export function useCanvasDrawing({
           (clamped - lastPressureRef.current) * PRESSURE_SMOOTHING;
 
       lastPressureRef.current = smoothed;
-      const minRatio =
-        tool === 'pen' ? MIN_PEN_PRESSURE_RATIO : MIN_PAINT_PRESSURE_RATIO;
-      const ratio = minRatio + (1 - minRatio) * smoothed;
-      const minWidth = tool === 'pen' ? 1 : 2;
-      const width = Math.max(minWidth, brush.size * ratio);
-      lastStrokeWidthRef.current = width;
+      const curved = applyPressureCurve(smoothed, brush.pressureCurve);
+
+      let width = brush.size;
+      if (brush.pressureSizeEnabled) {
+        const minRatio = brush.pressureMinSize;
+        const ratio = minRatio + (1 - minRatio) * curved;
+        const minWidth = tool === 'pen' ? 0.8 : 1.5;
+        width = Math.max(minWidth, brush.size * ratio);
+      }
+
+      let opacityFactor = 1;
+      if (brush.pressureOpacityEnabled) {
+        if (tool === 'pen') {
+          opacityFactor = 0.12 + 0.88 * curved;
+        } else if (tool === 'eraser') {
+          opacityFactor = 0.15 + 0.85 * curved;
+        } else if (tool === 'watercolor') {
+          opacityFactor = 0.24 + 0.56 * curved;
+        } else if (tool === 'oil') {
+          opacityFactor = 0.42 + 0.58 * curved;
+        }
+      } else if (tool === 'watercolor') {
+        opacityFactor = 0.58;
+      }
+
       return {
         width,
-        pressureNorm: smoothed,
+        opacityFactor,
+        pressureNorm: curved,
         isStylusPressureActive: true,
       };
     },
-    [brush.pressureEnabled, brush.size]
+    [
+      brush.eraserPressureEnabled,
+      brush.pressureCurve,
+      brush.pressureEnabled,
+      brush.pressureMinSize,
+      brush.pressureOpacityEnabled,
+      brush.pressureSizeEnabled,
+      brush.size,
+    ]
   );
 
   const applyStandardBrushStyle = useCallback(
@@ -511,18 +617,48 @@ export function useCanvasDrawing({
     []
   );
 
-  const releaseCapturedPointer = useCallback((pointerId: number | null) => {
-    if (pointerId === null) return;
-    const stage = stageRef.current;
-    if (!stage) return;
-    try {
-      if (stage.hasPointerCapture(pointerId)) {
-        stage.releasePointerCapture(pointerId);
+  const applyStabilizer = useCallback(
+    (rawPoint: Point, stabilizer: number): Point => {
+      const prev = stabilizedPointRef.current;
+      if (stabilizer <= 0 || !prev) {
+        stabilizedPointRef.current = rawPoint;
+        return rawPoint;
       }
-    } catch {
-      // ignore
-    }
-  }, [stageRef]);
+
+      const dx = rawPoint.x - prev.x;
+      const dy = rawPoint.y - prev.y;
+      const dist = Math.hypot(dx, dy);
+
+      // 低速時はしっかりブレを抑え、高速ストローク時は距離ブーストで遅延感を抑える
+      const baseAlpha = 1 / (1 + stabilizer * 0.55);
+      const distBoost = Math.min(0.45, dist / 90);
+      const alpha = Math.min(0.95, baseAlpha + distBoost * (1 - baseAlpha));
+
+      const filtered: Point = {
+        x: prev.x + dx * alpha,
+        y: prev.y + dy * alpha,
+      };
+      stabilizedPointRef.current = filtered;
+      return filtered;
+    },
+    []
+  );
+
+  const releaseCapturedPointer = useCallback(
+    (pointerId: number | null) => {
+      if (pointerId === null) return;
+      const stage = stageRef.current;
+      if (!stage) return;
+      try {
+        if (stage.hasPointerCapture(pointerId)) {
+          stage.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [stageRef]
+  );
 
   const finalizeSampling = useCallback(
     (commitPoint?: { clientX: number; clientY: number }) => {
@@ -563,12 +699,21 @@ export function useCanvasDrawing({
     const tool = activeStrokeToolRef.current;
     const color = activeStrokeColorRef.current;
     const opacity = activeStrokeOpacityRef.current;
+    const mix = activeStrokeMixRef.current;
+    const stabilizer = activeStrokeStabilizerRef.current;
+    const usePressureOpacity = activeStrokePressureOpacityRef.current;
     const usesBuffer = activeStrokeUsesBufferRef.current;
     const watercolorEdge = activeStrokeWatercolorEdgeRef.current;
+    const oilDryBrush = activeStrokeOilDryBrushRef.current;
+    const oilCanvasTexture = activeStrokeOilCanvasTextureRef.current;
     const lastPoint = lastPointRef.current;
     const lastMid = lastMidPointRef.current;
+    const lastRaw = lastRawPointRef.current;
     const lastWidth = lastStrokeWidthRef.current;
-    const wcBounds = watercolorStateRef.current?.bounds ?? null;
+    const lastOpacityFactor = lastStrokeOpacityFactorRef.current;
+    const wcState = watercolorStateRef.current;
+    const oilState = oilStateRef.current;
+    const flowState = variableFlowStateRef.current;
     const bufferCanvas = strokeBufferCanvasRef.current;
 
     // 先に全ストローク状態をリセットして冪等性を保証（二重確定・永久ロック防止）
@@ -577,61 +722,151 @@ export function useCanvasDrawing({
     activePointerTypeRef.current = null;
     activeStrokeLayerIdRef.current = null;
     activeStrokeUsesBufferRef.current = false;
+    strokeStageMetricsRef.current = null;
     beforeImageDataRef.current = null;
     lastPointRef.current = null;
     lastMidPointRef.current = null;
+    stabilizedPointRef.current = null;
+    lastRawPointRef.current = null;
     lastPressureRef.current = 0.5;
     oilStateRef.current = null;
     watercolorStateRef.current = null;
 
     if (layerId) {
       const canvas = canvasRefs.current.layerCanvases.get(layerId);
-      const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas?.getContext('2d');
       if (canvas && ctx) {
-        if (usesBuffer && bufferCanvas) {
-          const bufferCtx = bufferCanvas.getContext('2d', {
-            willReadFrequently: true,
-          });
-          if (bufferCtx) {
-            // 半透明ペンの場合は最終点までストロークを閉じる
-            if (tool === 'pen' && lastPoint && lastMid) {
-              bufferCtx.save();
-              applyStandardBrushStyle(bufferCtx, tool, color, lastWidth);
-              bufferCtx.beginPath();
-              bufferCtx.moveTo(lastMid.x, lastMid.y);
-              bufferCtx.lineTo(lastPoint.x, lastPoint.y);
-              bufferCtx.stroke();
-              bufferCtx.restore();
+        const bufferCtx =
+          usesBuffer && bufferCanvas ? bufferCanvas.getContext('2d') : null;
+
+        // 追いつき終点（手ぶれ補正で遅れた線先をペン離上位置まで自然に引き切る）
+        const endPoint =
+          stabilizer > 0 && lastRaw && lastPoint
+            ? Math.hypot(lastRaw.x - lastPoint.x, lastRaw.y - lastPoint.y) > 0.5
+              ? lastRaw
+              : lastPoint
+            : lastPoint;
+
+        if (lastMid && lastPoint && endPoint) {
+          if (tool === 'watercolor' && wcState) {
+            const targetCtx = bufferCtx ?? ctx;
+            const samples = sampleQuadraticBezierCurve(
+              lastMid.x,
+              lastMid.y,
+              lastPoint.x,
+              lastPoint.y,
+              endPoint.x,
+              endPoint.y,
+              Math.max(1.8, lastWidth * 0.18)
+            );
+            let prevX = lastMid.x;
+            let prevY = lastMid.y;
+            for (const pt of samples) {
+              stampWatercolorSegment(
+                targetCtx,
+                prevX,
+                prevY,
+                pt.x,
+                pt.y,
+                lastWidth,
+                color,
+                lastOpacityFactor,
+                wcState,
+                canvas.width,
+                canvas.height
+              );
+              prevX = pt.x;
+              prevY = pt.y;
             }
-
-            // 水彩境界エフェクトをバウンディングボックス内のみへ適用
-            if (tool === 'watercolor' && watercolorEdge && wcBounds) {
-              applyWatercolorEdgeEffect(bufferCtx, wcBounds, brush.size);
+          } else if (tool === 'oil' && oilState) {
+            const samples = sampleQuadraticBezierCurve(
+              lastMid.x,
+              lastMid.y,
+              lastPoint.x,
+              lastPoint.y,
+              endPoint.x,
+              endPoint.y,
+              Math.max(2.0, lastWidth * 0.16)
+            );
+            let prevX = lastMid.x;
+            let prevY = lastMid.y;
+            const effectiveOpacity = opacity * lastOpacityFactor;
+            for (const pt of samples) {
+              stampOilSegment(
+                ctx,
+                prevX,
+                prevY,
+                pt.x,
+                pt.y,
+                lastWidth,
+                effectiveOpacity,
+                mix,
+                before,
+                oilState,
+                {
+                  dryBrush: oilDryBrush,
+                  canvasTexture: oilCanvasTexture,
+                }
+              );
+              prevX = pt.x;
+              prevY = pt.y;
             }
-
-            // 一時バッファをアクティブレイヤーへ1回だけ合成（重ねムラを防止）
-            ctx.save();
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.globalAlpha = opacity;
-            ctx.drawImage(bufferCanvas, 0, 0);
-            ctx.restore();
-
-            bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
+          } else if (tool === 'pen' || tool === 'eraser') {
+            const targetCtx = usesBuffer && bufferCtx ? bufferCtx : ctx;
+            targetCtx.save();
+            applyStandardBrushStyle(targetCtx, tool, color, lastWidth);
+            if (usePressureOpacity) {
+              drawSmoothVariableFlowQuad(
+                targetCtx,
+                lastMid.x,
+                lastMid.y,
+                lastPoint.x,
+                lastPoint.y,
+                endPoint.x,
+                endPoint.y,
+                lastWidth,
+                lastWidth,
+                lastOpacityFactor,
+                lastOpacityFactor,
+                flowState
+              );
+            } else {
+              drawSmoothVariableWidthQuad(
+                targetCtx,
+                lastMid.x,
+                lastMid.y,
+                lastPoint.x,
+                lastPoint.y,
+                endPoint.x,
+                endPoint.y,
+                lastWidth,
+                lastWidth
+              );
+            }
+            targetCtx.restore();
           }
-          bufferCanvas.style.opacity = '0';
-        } else if ((tool === 'pen' || tool === 'eraser') && lastPoint && lastMid) {
-          // 通常ペン・消しゴムは最終点までストロークを閉じる
+        }
+
+        if (usesBuffer && bufferCanvas && bufferCtx) {
+          // 水彩境界エフェクトをバウンディングボックス内のみへ適用
+          if (tool === 'watercolor' && watercolorEdge && wcState?.bounds) {
+            applyWatercolorEdgeEffect(bufferCtx, wcState.bounds, brush.size);
+          }
+
+          // 一時バッファをアクティブレイヤーへ1回だけ合成（重ねムラを防止）
           ctx.save();
-          applyStandardBrushStyle(ctx, tool, color, lastWidth);
-          ctx.beginPath();
-          ctx.moveTo(lastMid.x, lastMid.y);
-          ctx.lineTo(lastPoint.x, lastPoint.y);
-          ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = opacity;
+          ctx.drawImage(bufferCanvas, 0, 0);
           ctx.restore();
+
+          bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
+          bufferCanvas.style.opacity = '0';
         }
 
         if (before) {
           const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          canvasRefs.current.layerSnapshots.set(layerId, after);
           onStrokeComplete({
             layerId,
             before,
@@ -811,10 +1046,15 @@ export function useCanvasDrawing({
       const canvas = canvasRefs.current.layerCanvases.get(activeLayerId);
       if (!canvas) return;
 
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const pt = getCanvasPoint(e.clientX, e.clientY, canvas);
+      // ストローク中のDOM計測を省略するため、接地時にステージ幾何情報をキャッシュ
+      const metrics = captureStageMetrics();
+      if (!metrics) return;
+      strokeStageMetricsRef.current = metrics;
+
+      const pt = getCanvasPoint(e.clientX, e.clientY, canvas, metrics);
       if (!pt) return;
 
       e.preventDefault();
@@ -825,14 +1065,21 @@ export function useCanvasDrawing({
       }
 
       const tool = brush.tool;
+      const dynamics = resolveStrokeDynamics(
+        tool,
+        e.pointerType,
+        e.pressure,
+        true
+      );
+      const usePressureOpacity =
+        dynamics.isStylusPressureActive && brush.pressureOpacityEnabled;
       const useBuffer =
-        tool === 'watercolor' || (tool === 'pen' && brush.opacity < 0.99);
+        tool === 'watercolor' ||
+        (tool === 'pen' && (brush.opacity < 0.99 || usePressureOpacity));
 
       const bufferCanvas = strokeBufferCanvasRef.current;
       const bufferCtx =
-        useBuffer && bufferCanvas
-          ? bufferCanvas.getContext('2d', { willReadFrequently: true })
-          : null;
+        useBuffer && bufferCanvas ? bufferCanvas.getContext('2d') : null;
 
       isDrawingRef.current = true;
       activePointerIdRef.current = e.pointerId;
@@ -842,6 +1089,8 @@ export function useCanvasDrawing({
       activeStrokeColorRef.current = brush.color;
       activeStrokeOpacityRef.current = brush.opacity;
       activeStrokeMixRef.current = brush.mix;
+      activeStrokeStabilizerRef.current = brush.stabilizer;
+      activeStrokePressureOpacityRef.current = usePressureOpacity;
       activeStrokeWatercolorEdgeRef.current = brush.watercolorEdge;
       activeStrokeOilDryBrushRef.current = brush.oilDryBrush;
       activeStrokeOilCanvasTextureRef.current = brush.oilCanvasTexture;
@@ -849,20 +1098,25 @@ export function useCanvasDrawing({
       strokeFlippedHRef.current = isFlippedH;
       strokeRotationDegRef.current = rotationDeg;
 
-      const beforeData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      // 直近スナップショットがキャッシュされていれば同期getImageDataを回避（連続ストロークの初動ラグゼロ化）
+      const cachedSnapshot = canvasRefs.current.layerSnapshots.get(activeLayerId);
+      const beforeData =
+        cachedSnapshot &&
+        cachedSnapshot.width === canvas.width &&
+        cachedSnapshot.height === canvas.height
+          ? cachedSnapshot
+          : ctx.getImageData(0, 0, canvas.width, canvas.height);
       beforeImageDataRef.current = beforeData;
 
       lastPointRef.current = pt;
       lastMidPointRef.current = pt;
+      stabilizedPointRef.current = pt;
+      lastRawPointRef.current = pt;
+      lastStrokeWidthRef.current = dynamics.width;
+      lastStrokeOpacityFactorRef.current = dynamics.opacityFactor;
+      variableFlowStateRef.current = { distanceRemainder: 0 };
       oilStateRef.current = null;
       watercolorStateRef.current = null;
-
-      const dynamics = resolveStrokeDynamics(
-        tool,
-        e.pointerType,
-        e.pressure,
-        true
-      );
 
       if (activeStrokeUsesBufferRef.current && bufferCanvas && bufferCtx) {
         bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
@@ -876,9 +1130,7 @@ export function useCanvasDrawing({
           bounds: null,
         };
         watercolorStateRef.current = wcState;
-        const flowAlpha = dynamics.isStylusPressureActive
-          ? 0.24 + 0.56 * dynamics.pressureNorm
-          : 0.58;
+        const flowAlpha = usePressureOpacity ? dynamics.opacityFactor : 0.58;
         stampWatercolorDot(
           targetCtx,
           pt.x,
@@ -900,9 +1152,7 @@ export function useCanvasDrawing({
           brush.mix
         );
         oilStateRef.current = oilState;
-        const effectiveOpacity = dynamics.isStylusPressureActive
-          ? brush.opacity * (0.48 + 0.52 * dynamics.pressureNorm)
-          : brush.opacity;
+        const effectiveOpacity = brush.opacity * dynamics.opacityFactor;
         stampOilDot(ctx, pt.x, pt.y, dynamics.width, effectiveOpacity, oilState, {
           dryBrush: brush.oilDryBrush,
           canvasTexture: brush.oilCanvasTexture,
@@ -913,8 +1163,11 @@ export function useCanvasDrawing({
         // 単点タップでも点が打てるよう初期ドットを描画
         targetCtx.save();
         applyStandardBrushStyle(targetCtx, tool, brush.color, dynamics.width);
+        if (usePressureOpacity) {
+          targetCtx.globalAlpha = Math.max(0.05, dynamics.opacityFactor);
+        }
         targetCtx.beginPath();
-        targetCtx.arc(pt.x, pt.y, Math.max(0.5, dynamics.width / 2), 0, Math.PI * 2);
+        targetCtx.arc(pt.x, pt.y, Math.max(0.4, dynamics.width / 2), 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.restore();
       }
@@ -932,9 +1185,12 @@ export function useCanvasDrawing({
       brush.oilCanvasTexture,
       brush.oilDryBrush,
       brush.opacity,
+      brush.pressureOpacityEnabled,
+      brush.stabilizer,
       brush.tool,
       brush.watercolorEdge,
       canvasRefs,
+      captureStageMetrics,
       clearLoupeFlashTimer,
       finalizeDrawingStroke,
       finalizeSampling,
@@ -987,7 +1243,7 @@ export function useCanvasDrawing({
       const canvas = canvasRefs.current.layerCanvases.get(layerId);
       if (!canvas) return;
 
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
       e.preventDefault();
@@ -999,8 +1255,11 @@ export function useCanvasDrawing({
       ) {
         strokeFlippedHRef.current = isFlippedH;
         strokeRotationDegRef.current = rotationDeg;
+        strokeStageMetricsRef.current = captureStageMetrics();
         lastPointRef.current = null;
         lastMidPointRef.current = null;
+        stabilizedPointRef.current = null;
+        lastRawPointRef.current = null;
         if (oilStateRef.current) {
           oilStateRef.current.bristlesInitialized = false;
           oilStateRef.current.distanceRemainder = 0;
@@ -1010,15 +1269,22 @@ export function useCanvasDrawing({
         }
       }
 
+      const metrics =
+        strokeStageMetricsRef.current ??
+        (strokeStageMetricsRef.current = captureStageMetrics());
+      if (!metrics) return;
+
       const tool = activeStrokeToolRef.current;
       const color = activeStrokeColorRef.current;
       const opacity = activeStrokeOpacityRef.current;
       const mix = activeStrokeMixRef.current;
+      const stabilizer = activeStrokeStabilizerRef.current;
+      const usePressureOpacity = activeStrokePressureOpacityRef.current;
 
       const bufferCanvas = strokeBufferCanvasRef.current;
       const bufferCtx =
         activeStrokeUsesBufferRef.current && bufferCanvas
-          ? bufferCanvas.getContext('2d', { willReadFrequently: true })
+          ? bufferCanvas.getContext('2d')
           : null;
 
       // 高リフレッシュレートペン入力のcoalescedEventsを活用して滑らかに補間
@@ -1036,8 +1302,10 @@ export function useCanvasDrawing({
         if (!wcState) return;
 
         for (const ev of pointsToProcess) {
-          const currentPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas);
-          if (!currentPoint) continue;
+          const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
+          if (!rawPoint) continue;
+          lastRawPointRef.current = rawPoint;
+          const currentPoint = applyStabilizer(rawPoint, stabilizer);
 
           const dynamics = resolveStrokeDynamics(
             tool,
@@ -1045,30 +1313,70 @@ export function useCanvasDrawing({
             ev.pressure,
             false
           );
+          const nextFlowAlpha = usePressureOpacity
+            ? dynamics.opacityFactor
+            : 0.58;
+
           const lastPoint = lastPointRef.current;
-          if (!lastPoint) {
+          const lastMid = lastMidPointRef.current;
+          if (!lastPoint || !lastMid) {
             lastPointRef.current = currentPoint;
+            lastMidPointRef.current = currentPoint;
+            lastStrokeWidthRef.current = dynamics.width;
+            lastStrokeOpacityFactorRef.current = nextFlowAlpha;
             continue;
           }
 
-          const flowAlpha = dynamics.isStylusPressureActive
-            ? 0.24 + 0.56 * dynamics.pressureNorm
-            : 0.58;
+          if (
+            Math.hypot(currentPoint.x - lastPoint.x, currentPoint.y - lastPoint.y) <
+            0.25
+          ) {
+            continue;
+          }
 
-          stampWatercolorSegment(
-            targetCtx,
+          const midPoint: Point = {
+            x: (lastPoint.x + currentPoint.x) / 2,
+            y: (lastPoint.y + currentPoint.y) / 2,
+          };
+
+          const prevWidth = lastStrokeWidthRef.current;
+          const prevFlowAlpha = lastStrokeOpacityFactorRef.current;
+          const samples = sampleQuadraticBezierCurve(
+            lastMid.x,
+            lastMid.y,
             lastPoint.x,
             lastPoint.y,
-            currentPoint.x,
-            currentPoint.y,
-            dynamics.width,
-            color,
-            flowAlpha,
-            wcState,
-            canvas.width,
-            canvas.height
+            midPoint.x,
+            midPoint.y,
+            Math.max(1.8, Math.min(prevWidth, dynamics.width) * 0.18)
           );
+
+          let prevX = lastMid.x;
+          let prevY = lastMid.y;
+          for (const pt of samples) {
+            const w = prevWidth + (dynamics.width - prevWidth) * pt.t;
+            const fa = prevFlowAlpha + (nextFlowAlpha - prevFlowAlpha) * pt.t;
+            stampWatercolorSegment(
+              targetCtx,
+              prevX,
+              prevY,
+              pt.x,
+              pt.y,
+              w,
+              color,
+              fa,
+              wcState,
+              canvas.width,
+              canvas.height
+            );
+            prevX = pt.x;
+            prevY = pt.y;
+          }
+
           lastPointRef.current = currentPoint;
+          lastMidPointRef.current = midPoint;
+          lastStrokeWidthRef.current = dynamics.width;
+          lastStrokeOpacityFactorRef.current = nextFlowAlpha;
         }
         return;
       }
@@ -1078,8 +1386,10 @@ export function useCanvasDrawing({
         if (!oilState) return;
 
         for (const ev of pointsToProcess) {
-          const currentPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas);
-          if (!currentPoint) continue;
+          const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
+          if (!rawPoint) continue;
+          lastRawPointRef.current = rawPoint;
+          const currentPoint = applyStabilizer(rawPoint, stabilizer);
 
           const dynamics = resolveStrokeDynamics(
             tool,
@@ -1088,41 +1398,78 @@ export function useCanvasDrawing({
             false
           );
           const lastPoint = lastPointRef.current;
-          if (!lastPoint) {
+          const lastMid = lastMidPointRef.current;
+          if (!lastPoint || !lastMid) {
             if (!oilState.hasAngle) {
               oilState.startX = currentPoint.x;
               oilState.startY = currentPoint.y;
             }
             lastPointRef.current = currentPoint;
+            lastMidPointRef.current = currentPoint;
+            lastStrokeWidthRef.current = dynamics.width;
+            lastStrokeOpacityFactorRef.current = dynamics.opacityFactor;
             continue;
           }
 
-          const effectiveOpacity = dynamics.isStylusPressureActive
-            ? opacity * (0.48 + 0.52 * dynamics.pressureNorm)
-            : opacity;
+          if (
+            Math.hypot(currentPoint.x - lastPoint.x, currentPoint.y - lastPoint.y) <
+            0.25
+          ) {
+            continue;
+          }
 
-          stampOilSegment(
-            ctx,
+          const midPoint: Point = {
+            x: (lastPoint.x + currentPoint.x) / 2,
+            y: (lastPoint.y + currentPoint.y) / 2,
+          };
+
+          const prevWidth = lastStrokeWidthRef.current;
+          const prevOpFactor = lastStrokeOpacityFactorRef.current;
+          const samples = sampleQuadraticBezierCurve(
+            lastMid.x,
+            lastMid.y,
             lastPoint.x,
             lastPoint.y,
-            currentPoint.x,
-            currentPoint.y,
-            dynamics.width,
-            effectiveOpacity,
-            mix,
-            beforeImageDataRef.current,
-            oilState,
-            {
-              dryBrush: activeStrokeOilDryBrushRef.current,
-              canvasTexture: activeStrokeOilCanvasTextureRef.current,
-            }
+            midPoint.x,
+            midPoint.y,
+            Math.max(2.0, Math.min(prevWidth, dynamics.width) * 0.16)
           );
+
+          let prevX = lastMid.x;
+          let prevY = lastMid.y;
+          for (const pt of samples) {
+            const w = prevWidth + (dynamics.width - prevWidth) * pt.t;
+            const opFactor =
+              prevOpFactor + (dynamics.opacityFactor - prevOpFactor) * pt.t;
+            stampOilSegment(
+              ctx,
+              prevX,
+              prevY,
+              pt.x,
+              pt.y,
+              w,
+              opacity * opFactor,
+              mix,
+              beforeImageDataRef.current,
+              oilState,
+              {
+                dryBrush: activeStrokeOilDryBrushRef.current,
+                canvasTexture: activeStrokeOilCanvasTextureRef.current,
+              }
+            );
+            prevX = pt.x;
+            prevY = pt.y;
+          }
+
           lastPointRef.current = currentPoint;
+          lastMidPointRef.current = midPoint;
+          lastStrokeWidthRef.current = dynamics.width;
+          lastStrokeOpacityFactorRef.current = dynamics.opacityFactor;
         }
         return;
       }
 
-      // ペン / 消しゴム（二次ベジェ中点補間）
+      // ペン / 消しゴム（二次ベジェ連続可変幅リボン or ソフトフロー補間）
       const targetCtx =
         activeStrokeUsesBufferRef.current && bufferCtx ? bufferCtx : ctx;
 
@@ -1130,8 +1477,10 @@ export function useCanvasDrawing({
       applyStandardBrushStyle(targetCtx, tool, color, lastStrokeWidthRef.current);
 
       for (const ev of pointsToProcess) {
-        const currentPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas);
-        if (!currentPoint) continue;
+        const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
+        if (!rawPoint) continue;
+        lastRawPointRef.current = rawPoint;
+        const currentPoint = applyStabilizer(rawPoint, stabilizer);
 
         const dynamics = resolveStrokeDynamics(
           tool,
@@ -1146,6 +1495,15 @@ export function useCanvasDrawing({
         if (!lastPoint || !lastMid) {
           lastPointRef.current = currentPoint;
           lastMidPointRef.current = currentPoint;
+          lastStrokeWidthRef.current = dynamics.width;
+          lastStrokeOpacityFactorRef.current = dynamics.opacityFactor;
+          continue;
+        }
+
+        if (
+          Math.hypot(currentPoint.x - lastPoint.x, currentPoint.y - lastPoint.y) <
+          0.2
+        ) {
           continue;
         }
 
@@ -1154,26 +1512,51 @@ export function useCanvasDrawing({
           y: (lastPoint.y + currentPoint.y) / 2,
         };
 
-        targetCtx.lineWidth = dynamics.width;
-        targetCtx.beginPath();
-        targetCtx.moveTo(lastMid.x, lastMid.y);
-        targetCtx.quadraticCurveTo(
-          lastPoint.x,
-          lastPoint.y,
-          midPoint.x,
-          midPoint.y
-        );
-        targetCtx.stroke();
+        const prevWidth = lastStrokeWidthRef.current;
+        const prevOpacityFactor = lastStrokeOpacityFactorRef.current;
+
+        if (usePressureOpacity) {
+          drawSmoothVariableFlowQuad(
+            targetCtx,
+            lastMid.x,
+            lastMid.y,
+            lastPoint.x,
+            lastPoint.y,
+            midPoint.x,
+            midPoint.y,
+            prevWidth,
+            dynamics.width,
+            prevOpacityFactor,
+            dynamics.opacityFactor,
+            variableFlowStateRef.current
+          );
+        } else {
+          drawSmoothVariableWidthQuad(
+            targetCtx,
+            lastMid.x,
+            lastMid.y,
+            lastPoint.x,
+            lastPoint.y,
+            midPoint.x,
+            midPoint.y,
+            prevWidth,
+            dynamics.width
+          );
+        }
 
         lastPointRef.current = currentPoint;
         lastMidPointRef.current = midPoint;
+        lastStrokeWidthRef.current = dynamics.width;
+        lastStrokeOpacityFactorRef.current = dynamics.opacityFactor;
       }
 
       targetCtx.restore();
     },
     [
+      applyStabilizer,
       applyStandardBrushStyle,
       canvasRefs,
+      captureStageMetrics,
       finalizeAnyActiveInteraction,
       getCanvasPoint,
       isFlippedH,

@@ -50,19 +50,50 @@ export interface WatercolorStrokeState {
   bounds: StrokeBounds | null;
 }
 
+export const DEFAULT_PRESSURE_CURVE = 0; // -1.0 (柔らかめ) .. 0 (標準) .. +1.0 (硬め)
+export const MIN_PRESSURE_CURVE = -1;
+export const MAX_PRESSURE_CURVE = 1;
+export const MIN_PRESSURE_MIN_SIZE = 0.05;
+export const MAX_PRESSURE_MIN_SIZE = 0.8;
+export const MIN_STABILIZER = 0;
+export const MAX_STABILIZER = 10;
+
+export const PRESSURE_CURVE_PRESETS: ReadonlyArray<{
+  label: string;
+  value: number;
+}> = [
+  { label: '柔らかめ', value: -0.65 },
+  { label: '標準', value: 0 },
+  { label: '硬め', value: 0.65 },
+];
+
+export const STABILIZER_PRESETS = [0, 3, 6, 9] as const;
+
 export const DEFAULT_TOOL_PRESETS: Record<DrawingToolType, ToolBrushPreset> = {
   pen: {
     size: 4,
     opacity: 1,
+    stabilizer: 3,
+    pressureMinSize: 0.15,
+    pressureSizeEnabled: true,
+    pressureOpacityEnabled: false,
   },
   watercolor: {
     size: 28,
     opacity: 0.35,
+    stabilizer: 2,
+    pressureMinSize: 0.45,
+    pressureSizeEnabled: true,
+    pressureOpacityEnabled: true,
     watercolorEdge: true,
   },
   oil: {
     size: 26,
     opacity: 0.9,
+    stabilizer: 1,
+    pressureMinSize: 0.45,
+    pressureSizeEnabled: true,
+    pressureOpacityEnabled: true,
     mix: 0.6,
     oilDryBrush: true,
     oilCanvasTexture: true,
@@ -70,8 +101,93 @@ export const DEFAULT_TOOL_PRESETS: Record<DrawingToolType, ToolBrushPreset> = {
   eraser: {
     size: 18,
     opacity: 1,
+    stabilizer: 1,
+    pressureMinSize: 0.35,
+    pressureSizeEnabled: true,
+    pressureOpacityEnabled: false,
   },
 };
+
+export interface PersistedPressurePrefs {
+  pressureCurve: number;
+  eraserPressureEnabled: boolean;
+}
+
+const PRESSURE_PREFS_STORAGE_KEY = 'etude-pressure-prefs-v1';
+
+export function clampPressureCurve(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_PRESSURE_CURVE;
+  return Math.round(clamp(value, MIN_PRESSURE_CURVE, MAX_PRESSURE_CURVE) * 100) / 100;
+}
+
+export function clampPressureMinSize(value: number): number {
+  if (!Number.isFinite(value)) return 0.15;
+  return Math.round(clamp(value, MIN_PRESSURE_MIN_SIZE, MAX_PRESSURE_MIN_SIZE) * 100) / 100;
+}
+
+export function clampStabilizer(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(MIN_STABILIZER, Math.min(MAX_STABILIZER, Math.round(value)));
+}
+
+/**
+ * 筆圧カーブ変換（rawPressure: 0..1 -> 出力: 0..1）
+ * curve < 0: 柔らかめ（軽い力で太く・濃くなる / gamma < 1）
+ * curve = 0: 標準（リニア / gamma = 1）
+ * curve > 0: 硬め（強く押して太く・濃くなる / gamma > 1）
+ */
+export function applyPressureCurve(rawPressure: number, curve: number): number {
+  const p = clamp(rawPressure, 0, 1);
+  if (p <= 0) return 0;
+  if (p >= 1) return 1;
+  const gamma = Math.pow(2, clampPressureCurve(curve));
+  return clamp(Math.pow(p, gamma), 0, 1);
+}
+
+export function loadPressurePrefs(): PersistedPressurePrefs {
+  if (typeof window === 'undefined') {
+    return {
+      pressureCurve: DEFAULT_PRESSURE_CURVE,
+      eraserPressureEnabled: false,
+    };
+  }
+  try {
+    const raw = window.localStorage.getItem(PRESSURE_PREFS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        pressureCurve: DEFAULT_PRESSURE_CURVE,
+        eraserPressureEnabled: false,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedPressurePrefs>;
+    return {
+      pressureCurve: clampPressureCurve(
+        parsed.pressureCurve ?? DEFAULT_PRESSURE_CURVE
+      ),
+      eraserPressureEnabled: Boolean(parsed.eraserPressureEnabled),
+    };
+  } catch {
+    return {
+      pressureCurve: DEFAULT_PRESSURE_CURVE,
+      eraserPressureEnabled: false,
+    };
+  }
+}
+
+export function savePressurePrefs(prefs: PersistedPressurePrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      PRESSURE_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        pressureCurve: clampPressureCurve(prefs.pressureCurve),
+        eraserPressureEnabled: Boolean(prefs.eraserPressureEnabled),
+      })
+    );
+  } catch {
+    // Private mode or quota full — safely ignore
+  }
+}
 
 export function isPaintTool(tool: ToolType): tool is PaintToolType {
   return tool === 'pen' || tool === 'watercolor' || tool === 'oil';
@@ -88,6 +204,210 @@ export function isDrawingTool(tool: ToolType): tool is DrawingToolType {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+export interface CurveSamplePoint {
+  x: number;
+  y: number;
+  t: number;
+}
+
+/**
+ * 二次ベジェ曲線（p0 -> ctrl -> p1）を曲率と距離に応じた滑らかな点列へ分割する
+ */
+export function sampleQuadraticBezierCurve(
+  p0x: number,
+  p0y: number,
+  cx: number,
+  cy: number,
+  p1x: number,
+  p1y: number,
+  maxSegmentLength = 2.5
+): CurveSamplePoint[] {
+  const chord = Math.hypot(p1x - p0x, p1y - p0y);
+  const ctrlLen =
+    Math.hypot(cx - p0x, cy - p0y) + Math.hypot(p1x - cx, p1y - cy);
+  const approxLen = Math.max(chord, ctrlLen);
+  const steps = Math.max(
+    1,
+    Math.min(48, Math.ceil(approxLen / Math.max(0.8, maxSegmentLength)))
+  );
+
+  const pts: CurveSamplePoint[] = [];
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const inv = 1 - t;
+    const x = inv * inv * p0x + 2 * inv * t * cx + t * t * p1x;
+    const y = inv * inv * p0y + 2 * inv * t * cy + t * t * p1y;
+    pts.push({ x, y, t });
+  }
+  return pts;
+}
+
+/**
+ * ペン・消しゴム用の連続可変幅ベジェリボン描画（入り・抜きの段差＆重なり継ぎ目ゼロ）
+ * 1つの閉じたアウトラインポリゴンとして一括fillするため、太さ変化が極めて滑らか。
+ */
+export function drawSmoothVariableWidthQuad(
+  ctx: CanvasRenderingContext2D,
+  p0x: number,
+  p0y: number,
+  cx: number,
+  cy: number,
+  p1x: number,
+  p1y: number,
+  w0: number,
+  w1: number
+): void {
+  const r0 = Math.max(0.35, w0 / 2);
+  const r1 = Math.max(0.35, w1 / 2);
+  const chord = Math.hypot(p1x - p0x, p1y - p0y);
+  const ctrlLen =
+    Math.hypot(cx - p0x, cy - p0y) + Math.hypot(p1x - cx, p1y - cy);
+  const approxLen = Math.max(chord, ctrlLen);
+
+  if (approxLen < 0.08) {
+    const r = Math.max(r0, r1);
+    ctx.beginPath();
+    ctx.arc(p1x, p1y, r, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  const widthDelta = Math.abs(w1 - w0);
+  const stepTarget = Math.max(0.8, Math.min(3.5, Math.min(w0, w1) * 0.35));
+  const steps = Math.max(
+    2,
+    Math.min(
+      40,
+      Math.max(Math.ceil(approxLen / stepTarget), Math.ceil(widthDelta * 1.2))
+    )
+  );
+
+  const leftX: number[] = [];
+  const leftY: number[] = [];
+  const rightX: number[] = [];
+  const rightY: number[] = [];
+
+  let fallbackDx = p1x - p0x;
+  let fallbackDy = p1y - p0y;
+  const fallbackLen = Math.hypot(fallbackDx, fallbackDy) || 1;
+  fallbackDx /= fallbackLen;
+  fallbackDy /= fallbackLen;
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const inv = 1 - t;
+    const x = inv * inv * p0x + 2 * inv * t * cx + t * t * p1x;
+    const y = inv * inv * p0y + 2 * inv * t * cy + t * t * p1y;
+
+    // 接線ベクトル dQ/dt
+    let tx = 2 * inv * (cx - p0x) + 2 * t * (p1x - cx);
+    let ty = 2 * inv * (cy - p0y) + 2 * t * (p1y - cy);
+    const tLen = Math.hypot(tx, ty);
+    if (tLen > 0.0001) {
+      tx /= tLen;
+      ty /= tLen;
+      fallbackDx = tx;
+      fallbackDy = ty;
+    } else {
+      tx = fallbackDx;
+      ty = fallbackDy;
+    }
+
+    const nx = -ty;
+    const ny = tx;
+    const r = r0 + (r1 - r0) * t;
+
+    leftX.push(x + nx * r);
+    leftY.push(y + ny * r);
+    rightX.push(x - nx * r);
+    rightY.push(y - ny * r);
+  }
+
+  // リボン本体を単一パスで描画
+  ctx.beginPath();
+  ctx.moveTo(leftX[0], leftY[0]);
+  for (let i = 1; i <= steps; i++) {
+    ctx.lineTo(leftX[i], leftY[i]);
+  }
+  for (let i = steps; i >= 0; i--) {
+    ctx.lineTo(rightX[i], rightY[i]);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // セグメント継ぎ目を滑らかに繋ぐ始点・終点丸キャップ
+  ctx.beginPath();
+  ctx.arc(p0x, p0y, r0, 0, Math.PI * 2);
+  ctx.arc(p1x, p1y, r1, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export interface VariableFlowStrokeState {
+  distanceRemainder: number;
+}
+
+/**
+ * 筆圧→濃さ連動ON時のペン・消しゴム用：曲線に沿って幅と不透明度を連続補間するソフトフロー描画
+ */
+export function drawSmoothVariableFlowQuad(
+  ctx: CanvasRenderingContext2D,
+  p0x: number,
+  p0y: number,
+  cx: number,
+  cy: number,
+  p1x: number,
+  p1y: number,
+  w0: number,
+  w1: number,
+  alpha0: number,
+  alpha1: number,
+  state: VariableFlowStrokeState
+): void {
+  const samples = sampleQuadraticBezierCurve(p0x, p0y, cx, cy, p1x, p1y, 2.0);
+  let prevX = p0x;
+  let prevY = p0y;
+  let prevT = 0;
+
+  for (const pt of samples) {
+    const dx = pt.x - prevX;
+    const dy = pt.y - prevY;
+    const segDist = Math.hypot(dx, dy);
+    if (segDist < 0.01) {
+      prevT = pt.t;
+      continue;
+    }
+
+    let traveled = state.distanceRemainder;
+    while (traveled <= segDist) {
+      const localRatio = traveled / segDist;
+      const t = prevT + (pt.t - prevT) * localRatio;
+      const sx = prevX + dx * localRatio;
+      const sy = prevY + dy * localRatio;
+      const width = Math.max(0.8, w0 + (w1 - w0) * t);
+      const targetAlpha = clamp(alpha0 + (alpha1 - alpha0) * t, 0.04, 1);
+      const spacing = Math.max(0.75, width * 0.22);
+
+      // 重なりスタンプによる過度な濃化を抑えつつ自然な濃淡カーブを再現
+      const dabAlpha =
+        targetAlpha >= 0.995
+          ? 1
+          : clamp(1 - Math.pow(1 - targetAlpha, 0.24), 0.02, 1);
+
+      ctx.globalAlpha = dabAlpha;
+      ctx.beginPath();
+      ctx.arc(sx, sy, width / 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      traveled += spacing;
+    }
+
+    state.distanceRemainder = traveled - segDist;
+    prevX = pt.x;
+    prevY = pt.y;
+    prevT = pt.t;
+  }
 }
 
 export function hexToRgb(hex: string): RgbColor {

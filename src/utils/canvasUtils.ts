@@ -94,7 +94,7 @@ export function hasAnyDrawingContent(
   layerCanvases: Map<string, HTMLCanvasElement>
 ): boolean {
   for (const canvas of layerCanvases.values()) {
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas.getContext('2d');
     if (!ctx || canvas.width === 0 || canvas.height === 0) continue;
     const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
     for (let i = 3; i < data.length; i += 4) {
@@ -142,7 +142,7 @@ export function restoreLayerSnapshots(
   for (const [id, snapshot] of snapshots.entries()) {
     const target = layerCanvases.get(id);
     if (!target || target.width === 0 || target.height === 0) continue;
-    const ctx = target.getContext('2d', { willReadFrequently: true });
+    const ctx = target.getContext('2d');
     if (!ctx) continue;
 
     ctx.clearRect(0, 0, target.width, target.height);
@@ -178,7 +178,7 @@ export function clearAllLayerCanvases(
   layerCanvases: Map<string, HTMLCanvasElement>
 ): void {
   for (const canvas of layerCanvases.values()) {
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }

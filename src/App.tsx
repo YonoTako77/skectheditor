@@ -28,9 +28,15 @@ import {
   DEFAULT_REFERENCE_TRANSFORM,
 } from './utils/referenceTransform';
 import {
+  clampPressureCurve,
+  clampPressureMinSize,
+  clampStabilizer,
+  DEFAULT_PRESSURE_CURVE,
   DEFAULT_TOOL_PRESETS,
   isDrawingTool,
   isPaintTool,
+  loadPressurePrefs,
+  savePressurePrefs,
 } from './utils/brushEngine';
 import {
   clearAllLayerCanvases,
@@ -54,7 +60,12 @@ import {
   ReferenceSaveAction,
   saveWorkspaceDiff,
 } from './utils/workspaceStorage';
-import { useHistory } from './hooks/useHistory';
+import {
+  clampHistoryLimit,
+  loadHistoryLimit,
+  saveHistoryLimit,
+  useHistory,
+} from './hooks/useHistory';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useShortcutConfig } from './hooks/useShortcutConfig';
 import { studyTimerActions } from './hooks/useStudyTimer';
@@ -137,6 +148,7 @@ function createInitialState(): InternalAppState {
   const draftLayerId = createLayerId();
   const inkLayerId = createLayerId();
   const presets = cloneDefaultPresets();
+  const pressurePrefs = loadPressurePrefs();
 
   return {
     canvasSize: {
@@ -154,11 +166,17 @@ function createInitialState(): InternalAppState {
       color: '#141414',
       size: presets.pen.size,
       opacity: presets.pen.opacity,
+      stabilizer: presets.pen.stabilizer,
       mix: presets.oil.mix ?? 0.6,
       watercolorEdge: presets.watercolor.watercolorEdge ?? true,
       oilDryBrush: presets.oil.oilDryBrush ?? true,
       oilCanvasTexture: presets.oil.oilCanvasTexture ?? true,
       pressureEnabled: true,
+      pressureCurve: pressurePrefs.pressureCurve,
+      pressureMinSize: presets.pen.pressureMinSize,
+      pressureSizeEnabled: presets.pen.pressureSizeEnabled,
+      pressureOpacityEnabled: presets.pen.pressureOpacityEnabled,
+      eraserPressureEnabled: pressurePrefs.eraserPressureEnabled,
     },
     toolPresets: presets,
     lastPaintTool: 'pen',
@@ -223,6 +241,10 @@ function buildBrushForTool(
       ...nextPresets[prev.brush.tool],
       size: prev.brush.size,
       opacity: prev.brush.opacity,
+      stabilizer: prev.brush.stabilizer,
+      pressureMinSize: prev.brush.pressureMinSize,
+      pressureSizeEnabled: prev.brush.pressureSizeEnabled,
+      pressureOpacityEnabled: prev.brush.pressureOpacityEnabled,
       ...(prev.brush.tool === 'oil'
         ? {
             mix: prev.brush.mix,
@@ -245,6 +267,10 @@ function buildBrushForTool(
       tool: nextTool,
       size: remembered.size,
       opacity: remembered.opacity,
+      stabilizer: remembered.stabilizer,
+      pressureMinSize: remembered.pressureMinSize,
+      pressureSizeEnabled: remembered.pressureSizeEnabled,
+      pressureOpacityEnabled: remembered.pressureOpacityEnabled,
       mix: remembered.mix ?? nextBrush.mix,
       watercolorEdge: remembered.watercolorEdge ?? nextBrush.watercolorEdge,
       oilDryBrush: remembered.oilDryBrush ?? nextBrush.oilDryBrush,
@@ -262,12 +288,23 @@ function buildBrushForTool(
     nextBrush = { ...nextBrush, ...overrides };
   }
 
+  nextBrush = {
+    ...nextBrush,
+    stabilizer: clampStabilizer(nextBrush.stabilizer),
+    pressureCurve: clampPressureCurve(nextBrush.pressureCurve),
+    pressureMinSize: clampPressureMinSize(nextBrush.pressureMinSize),
+  };
+
   // 更新後の値も対象ツールの個別記憶へ反映
   if (isDrawingTool(nextBrush.tool)) {
     nextPresets[nextBrush.tool] = {
       ...nextPresets[nextBrush.tool],
       size: nextBrush.size,
       opacity: nextBrush.opacity,
+      stabilizer: nextBrush.stabilizer,
+      pressureMinSize: nextBrush.pressureMinSize,
+      pressureSizeEnabled: nextBrush.pressureSizeEnabled,
+      pressureOpacityEnabled: nextBrush.pressureOpacityEnabled,
       ...(nextBrush.tool === 'oil'
         ? {
             mix: nextBrush.mix,
@@ -332,6 +369,7 @@ export default function App() {
 
   const canvasRefs = useRef<CanvasRefs>({
     layerCanvases: new Map<string, HTMLCanvasElement>(),
+    layerSnapshots: new Map<string, ImageData>(),
     undoStack: [],
     redoStack: [],
   });
@@ -364,9 +402,32 @@ export default function App() {
   const pendingSaveAfterFlightRef = useRef<boolean>(false);
 
   const isOnline = useOnlineStatus();
+  const [historyLimit, setHistoryLimit] = useState<number>(() =>
+    loadHistoryLimit()
+  );
+  const [historyCounts, setHistoryCounts] = useState<{
+    undo: number;
+    redo: number;
+  }>({ undo: 0, redo: 0 });
+
+  const handleChangeHistoryLimit = useCallback((nextLimit: number) => {
+    const clamped = clampHistoryLimit(nextLimit);
+    setHistoryLimit(clamped);
+    saveHistoryLimit(clamped);
+  }, []);
 
   const handleAvailabilityChange = useCallback(
-    (canUndo: boolean, canRedo: boolean) => {
+    (
+      canUndo: boolean,
+      canRedo: boolean,
+      undoCount: number,
+      redoCount: number
+    ) => {
+      setHistoryCounts((prev) =>
+        prev.undo === undoCount && prev.redo === redoCount
+          ? prev
+          : { undo: undoCount, redo: redoCount }
+      );
       setState((prev) => {
         if (prev.canUndo === canUndo && prev.canRedo === canRedo) return prev;
         return { ...prev, canUndo, canRedo };
@@ -378,6 +439,7 @@ export default function App() {
   const { pushHistory, undo, redo, clearHistory, removeLayerHistory } =
     useHistory({
       canvasRefs,
+      maxSteps: historyLimit,
       onAvailabilityChange: handleAvailabilityChange,
     });
 
@@ -536,17 +598,29 @@ export default function App() {
       layerCounterRef.current = Math.max(1, maxLayerNumber + 1);
 
       const fallback = createInitialState();
+      const normalizeRestoredPreset = (
+        tool: DrawingToolType
+      ): ToolBrushPreset => {
+        const base = fallback.toolPresets[tool];
+        const saved = restored.meta.toolPresets?.[tool];
+        return {
+          ...base,
+          ...saved,
+          stabilizer: clampStabilizer(saved?.stabilizer ?? base.stabilizer),
+          pressureMinSize: clampPressureMinSize(
+            saved?.pressureMinSize ?? base.pressureMinSize
+          ),
+          pressureSizeEnabled:
+            saved?.pressureSizeEnabled ?? base.pressureSizeEnabled,
+          pressureOpacityEnabled:
+            saved?.pressureOpacityEnabled ?? base.pressureOpacityEnabled,
+        };
+      };
       const mergedPresets: Record<DrawingToolType, ToolBrushPreset> = {
-        pen: { ...fallback.toolPresets.pen, ...restored.meta.toolPresets?.pen },
-        watercolor: {
-          ...fallback.toolPresets.watercolor,
-          ...restored.meta.toolPresets?.watercolor,
-        },
-        oil: { ...fallback.toolPresets.oil, ...restored.meta.toolPresets?.oil },
-        eraser: {
-          ...fallback.toolPresets.eraser,
-          ...restored.meta.toolPresets?.eraser,
-        },
+        pen: normalizeRestoredPreset('pen'),
+        watercolor: normalizeRestoredPreset('watercolor'),
+        oil: normalizeRestoredPreset('oil'),
+        eraser: normalizeRestoredPreset('eraser'),
       };
 
       const validActiveLayerId = restored.meta.layers.some(
@@ -575,6 +649,11 @@ export default function App() {
       skipNextMetaSaveRef.current = true;
       isHydratedRef.current = true;
 
+      const restoredTool = restored.meta.brush?.tool ?? fallback.brush.tool;
+      const activeToolPreset = isDrawingTool(restoredTool)
+        ? mergedPresets[restoredTool]
+        : mergedPresets.pen;
+
       setState({
         canvasSize: restored.meta.canvasSize,
         reference:
@@ -588,6 +667,25 @@ export default function App() {
         brush: {
           ...fallback.brush,
           ...restored.meta.brush,
+          stabilizer: clampStabilizer(
+            restored.meta.brush?.stabilizer ?? activeToolPreset.stabilizer
+          ),
+          pressureCurve: clampPressureCurve(
+            restored.meta.brush?.pressureCurve ?? fallback.brush.pressureCurve
+          ),
+          pressureMinSize: clampPressureMinSize(
+            restored.meta.brush?.pressureMinSize ??
+              activeToolPreset.pressureMinSize
+          ),
+          pressureSizeEnabled:
+            restored.meta.brush?.pressureSizeEnabled ??
+            activeToolPreset.pressureSizeEnabled,
+          pressureOpacityEnabled:
+            restored.meta.brush?.pressureOpacityEnabled ??
+            activeToolPreset.pressureOpacityEnabled,
+          eraserPressureEnabled:
+            restored.meta.brush?.eraserPressureEnabled ??
+            fallback.brush.eraserPressureEnabled,
           oilDryBrush:
             restored.meta.brush?.oilDryBrush ?? fallback.brush.oilDryBrush,
           oilCanvasTexture:
@@ -699,6 +797,7 @@ export default function App() {
       canvasRefs.current.layerCanvases,
       pending.mode
     );
+    canvasRefs.current.layerSnapshots.clear();
     pendingRestoreSnapshotsRef.current = null;
   }, [state.canvasSize.width, state.canvasSize.height, restoreRevision]);
 
@@ -880,7 +979,17 @@ export default function App() {
     setState((prev) => {
       const targetTool = patch.tool ?? prev.brush.tool;
       const { tool: _ignoredTool, ...rest } = patch;
-      return buildBrushForTool(prev, targetTool, rest);
+      const next = buildBrushForTool(prev, targetTool, rest);
+      if (
+        patch.pressureCurve !== undefined ||
+        patch.eraserPressureEnabled !== undefined
+      ) {
+        savePressurePrefs({
+          pressureCurve: next.brush.pressureCurve,
+          eraserPressureEnabled: next.brush.eraserPressureEnabled,
+        });
+      }
+      return next;
     });
   }, []);
 
@@ -900,6 +1009,10 @@ export default function App() {
       return buildBrushForTool(prev, prev.brush.tool, {
         size: defaults.size,
         opacity: defaults.opacity,
+        stabilizer: defaults.stabilizer,
+        pressureMinSize: defaults.pressureMinSize,
+        pressureSizeEnabled: defaults.pressureSizeEnabled,
+        pressureOpacityEnabled: defaults.pressureOpacityEnabled,
         ...(defaults.mix !== undefined ? { mix: defaults.mix } : {}),
         ...(defaults.watercolorEdge !== undefined
           ? { watercolorEdge: defaults.watercolorEdge }
@@ -909,6 +1022,30 @@ export default function App() {
           : {}),
         ...(defaults.oilCanvasTexture !== undefined
           ? { oilCanvasTexture: defaults.oilCanvasTexture }
+          : {}),
+      });
+    });
+  }, []);
+
+  const handleResetPressureSettings = useCallback(() => {
+    savePressurePrefs({
+      pressureCurve: DEFAULT_PRESSURE_CURVE,
+      eraserPressureEnabled: false,
+    });
+    setState((prev) => {
+      const activeTool = prev.brush.tool;
+      const defaults = isDrawingTool(activeTool)
+        ? DEFAULT_TOOL_PRESETS[activeTool]
+        : null;
+      return buildBrushForTool(prev, activeTool, {
+        pressureCurve: DEFAULT_PRESSURE_CURVE,
+        eraserPressureEnabled: false,
+        ...(defaults
+          ? {
+              pressureMinSize: defaults.pressureMinSize,
+              pressureSizeEnabled: defaults.pressureSizeEnabled,
+              pressureOpacityEnabled: defaults.pressureOpacityEnabled,
+            }
           : {}),
       });
     });
@@ -1344,8 +1481,8 @@ export default function App() {
       return;
     }
 
-    const upperCtx = upperCanvas.getContext('2d', { willReadFrequently: true });
-    const lowerCtx = lowerCanvas.getContext('2d', { willReadFrequently: true });
+    const upperCtx = upperCanvas.getContext('2d');
+    const lowerCtx = lowerCanvas.getContext('2d');
     if (!upperCtx || !lowerCtx) return;
 
     const upperBefore = upperCtx.getImageData(
@@ -1528,12 +1665,18 @@ export default function App() {
     (layerId: string) => {
       const canvas = canvasRefs.current.layerCanvases.get(layerId);
       if (!canvas) return;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
-      const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const cached = canvasRefs.current.layerSnapshots.get(layerId);
+      const before =
+        cached &&
+        cached.width === canvas.width &&
+        cached.height === canvas.height
+          ? cached
+          : ctx.getImageData(0, 0, canvas.width, canvas.height);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const after = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const after = new ImageData(canvas.width, canvas.height);
 
       pushHistory({ layerId, before, after });
       dirtyLayerIdsRef.current.add(layerId);
@@ -1885,6 +2028,8 @@ export default function App() {
   // キーボードショートカット登録
   useShortcuts({
     disabled: isAnyModalOpen,
+    canUndo: state.canUndo,
+    canRedo: state.canRedo,
     onSelectPen: () => handleChangeBrush({ tool: 'pen' }),
     onSelectWatercolor: () => handleChangeBrush({ tool: 'watercolor' }),
     onSelectOil: () => handleChangeBrush({ tool: 'oil' }),
@@ -1936,11 +2081,15 @@ export default function App() {
           view={state.view}
           canUndo={state.canUndo}
           canRedo={state.canRedo}
+          undoCount={historyCounts.undo}
+          redoCount={historyCounts.redo}
+          historyLimit={historyLimit}
           layerCount={state.layers.length}
           isLayerPanelOpen={isLayerPanelOpen}
           onChangeBrush={handleChangeBrush}
           onSelectColor={handleSelectColor}
           onResetBrushPreset={handleResetBrushPreset}
+          onResetPressureSettings={handleResetPressureSettings}
           onChangeGrid={handleChangeGrid}
           onChangeGridStyle={handleChangeGridStyle}
           onToggleLayout={handleToggleLayout}
@@ -1952,6 +2101,7 @@ export default function App() {
           onToggleLayerPanel={() => setIsLayerPanelOpen((prev) => !prev)}
           onUndo={handleUndo}
           onRedo={handleRedo}
+          onChangeHistoryLimit={handleChangeHistoryLimit}
           onExportPng={handleExportPng}
           onOpenCanvasSize={handleOpenCanvasSizeModal}
           onRequestResetWorkspace={() => setIsResetModalOpen(true)}
@@ -2060,6 +2210,7 @@ export default function App() {
           onChangeBrush={handleChangeBrush}
           onSelectColor={handleSelectColor}
           onResetBrushPreset={handleResetBrushPreset}
+          onResetPressureSettings={handleResetPressureSettings}
           onUndo={handleUndo}
           onRedo={handleRedo}
           onToggleLayerPanel={() => setIsFocusLayerPanelOpen((prev) => !prev)}

@@ -12,10 +12,19 @@ import {
   Pipette,
   Redo2,
   RotateCcw,
+  SlidersHorizontal,
   Undo2,
 } from 'lucide-react';
 import { BrushConfig } from '../types/app';
-import { isDrawingTool, isPaintTool } from '../utils/brushEngine';
+import {
+  isDrawingTool,
+  isPaintTool,
+  MAX_STABILIZER,
+  MIN_STABILIZER,
+  STABILIZER_PRESETS,
+} from '../utils/brushEngine';
+import { PressurePopoverContent } from './PressurePopoverContent';
+import { useHoldRepeat } from '../hooks/useHoldRepeat';
 import { useShortcutConfig } from '../hooks/useShortcutConfig';
 import { formatTooltipWithShortcut } from '../utils/shortcuts';
 
@@ -41,6 +50,7 @@ interface FocusQuickControlsProps {
   onChangeBrush: (patch: Partial<BrushConfig>) => void;
   onSelectColor: (hex: string) => void;
   onResetBrushPreset: () => void;
+  onResetPressureSettings: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onToggleLayerPanel: () => void;
@@ -60,6 +70,7 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
   onChangeBrush,
   onSelectColor,
   onResetBrushPreset,
+  onResetPressureSettings,
   onUndo,
   onRedo,
   onToggleLayerPanel,
@@ -69,8 +80,12 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
 }) => {
   const shortcuts = useShortcutConfig();
   const [showBrushPopover, setShowBrushPopover] = useState(false);
+  const [showPressureDetails, setShowPressureDetails] = useState(false);
   const brushPopoverRef = useRef<HTMLDivElement | null>(null);
   const brushTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const undoHoldProps = useHoldRepeat({ action: onUndo, disabled: !canUndo });
+  const redoHoldProps = useHoldRepeat({ action: onRedo, disabled: !canRedo });
 
   const isActivePaintTool = isPaintTool(brush.tool);
   const isActiveDrawingTool = isDrawingTool(brush.tool);
@@ -162,9 +177,12 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
         <div className="flex items-center overflow-hidden rounded-md border border-white/14 bg-[#252527]/85 shadow-md backdrop-blur-md">
           <button
             type="button"
-            onClick={onUndo}
+            {...undoHoldProps}
             disabled={!canUndo}
-            title={formatTooltipWithShortcut('元に戻す', shortcuts.undo)}
+            title={formatTooltipWithShortcut(
+              '元に戻す（長押しで連続）',
+              shortcuts.undo
+            )}
             aria-label="元に戻す"
             className="flex h-8 w-8 items-center justify-center text-[#d4d4d8] transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
           >
@@ -173,9 +191,12 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
           <span aria-hidden="true" className="h-4 w-px bg-white/10" />
           <button
             type="button"
-            onClick={onRedo}
+            {...redoHoldProps}
             disabled={!canRedo}
-            title={formatTooltipWithShortcut('やり直す', shortcuts.redo)}
+            title={formatTooltipWithShortcut(
+              'やり直す（長押しで連続）',
+              shortcuts.redo
+            )}
             aria-label="やり直す"
             className="flex h-8 w-8 items-center justify-center text-[#d4d4d8] transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-30"
           >
@@ -513,6 +534,49 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
                 </div>
               </div>
 
+              {/* 手ぶれ補正 */}
+              <div className="mt-3 border-t border-white/[0.08] pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-[#d4d4d8]">手ぶれ補正</span>
+                  <span className="font-mono-num text-[11px] font-medium text-[#f0f0f2]">
+                    {brush.stabilizer === 0
+                      ? 'OFF (0)'
+                      : `レベル ${brush.stabilizer}`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={MIN_STABILIZER}
+                  max={MAX_STABILIZER}
+                  step={1}
+                  value={brush.stabilizer}
+                  onChange={(e) =>
+                    onChangeBrush({ stabilizer: Number(e.target.value) })
+                  }
+                  aria-label="手ぶれ補正レベル"
+                  className="studio-slider mt-2 w-full"
+                />
+                <div className="mt-2 grid grid-cols-4 gap-1">
+                  {STABILIZER_PRESETS.map((level) => {
+                    const active = brush.stabilizer === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => onChangeBrush({ stabilizer: level })}
+                        className={`font-mono-num rounded-md py-1 text-[11px] transition-colors ${
+                          active
+                            ? 'bg-[#4f8ef7] text-white'
+                            : 'bg-[#1b1b1d] text-[#c4c4c8] hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {level === 0 ? 'OFF' : level}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* 水彩オプション */}
               {brush.tool === 'watercolor' && (
                 <div className="mt-3 border-t border-white/[0.08] pt-3">
@@ -636,31 +700,63 @@ export const FocusQuickControls: React.FC<FocusQuickControlsProps> = ({
                 </div>
               )}
 
-              {/* 筆圧連動 */}
-              <div className="mt-3 flex items-center justify-between border-t border-white/[0.08] pt-3">
-                <div className="flex items-center gap-1.5 text-xs text-[#d4d4d8]">
-                  <Gauge className="h-3.5 w-3.5 text-[#9e9e9e]" />
-                  <span>筆圧連動</span>
+              {/* 筆圧連動＋詳細展開 */}
+              <div className="mt-3 border-t border-white/[0.08] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-[#d4d4d8]">
+                    <Gauge className="h-3.5 w-3.5 text-[#9e9e9e]" />
+                    <span>筆圧連動</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowPressureDetails((prev) => !prev)}
+                      aria-expanded={showPressureDetails}
+                      title="筆圧カーブ・最小太さ・影響先を開く"
+                      className={`flex h-6 items-center gap-1 rounded-md border px-1.5 text-[11px] transition-colors ${
+                        showPressureDetails
+                          ? 'border-[#4f8ef7]/60 bg-[#4f8ef7]/20 text-[#7db2ff]'
+                          : 'border-white/12 bg-[#1b1b1d] text-[#a0a0a6] hover:bg-white/[0.08] hover:text-white'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>調整</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={brush.pressureEnabled}
+                      onClick={() =>
+                        onChangeBrush({
+                          pressureEnabled: !brush.pressureEnabled,
+                        })
+                      }
+                      className={`flex h-6 w-11 shrink-0 items-center rounded-md border px-0.5 transition-colors ${
+                        brush.pressureEnabled
+                          ? 'justify-end border-[#4f8ef7]/60 bg-[#4f8ef7]/25'
+                          : 'justify-start border-white/12 bg-[#1b1b1d]'
+                      }`}
+                    >
+                      <span
+                        className={`h-4 w-4 rounded-[3px] transition-colors ${
+                          brush.pressureEnabled ? 'bg-[#4f8ef7]' : 'bg-[#6e6e73]'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={brush.pressureEnabled}
-                  onClick={() =>
-                    onChangeBrush({ pressureEnabled: !brush.pressureEnabled })
-                  }
-                  className={`flex h-6 w-11 shrink-0 items-center rounded-md border px-0.5 transition-colors ${
-                    brush.pressureEnabled
-                      ? 'justify-end border-[#4f8ef7]/60 bg-[#4f8ef7]/25'
-                      : 'justify-start border-white/12 bg-[#1b1b1d]'
-                  }`}
-                >
-                  <span
-                    className={`h-4 w-4 rounded-[3px] transition-colors ${
-                      brush.pressureEnabled ? 'bg-[#4f8ef7]' : 'bg-[#6e6e73]'
-                    }`}
-                  />
-                </button>
+
+                {showPressureDetails && (
+                  <div className="mt-3 rounded-lg border border-white/[0.08] bg-[#1e1e21] p-2.5">
+                    <PressurePopoverContent
+                      brush={brush}
+                      onChangeBrush={onChangeBrush}
+                      onResetPressure={onResetPressureSettings}
+                      compact
+                      hideMasterToggle
+                    />
+                  </div>
+                )}
               </div>
             </>
           ) : (

@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { useShortcutConfig } from './useShortcutConfig';
 import {
+  HISTORY_REPEAT_INITIAL_DELAY_MS,
+  HISTORY_REPEAT_INTERVAL_MS,
+} from './useHoldRepeat';
+import {
   eventToShortcutBinding,
   hasAltComboBinding,
   isAltModifierEvent,
@@ -11,6 +15,8 @@ import {
 
 interface ShortcutHandlers {
   disabled?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onSelectPen: () => void;
   onSelectWatercolor: () => void;
   onSelectOil: () => void;
@@ -35,6 +41,16 @@ interface ShortcutHandlers {
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onZoomReset?: () => void;
+}
+
+interface ActiveHistoryRepeat {
+  actionId: 'undo' | 'redo';
+  code: string;
+  key: string;
+  hasMeta: boolean;
+  hasCtrl: boolean;
+  hasShift: boolean;
+  hasAlt: boolean;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -80,172 +96,230 @@ function resolveMatchedAction(
   return null;
 }
 
-export function useShortcuts({
-  disabled = false,
-  onSelectPen,
-  onSelectWatercolor,
-  onSelectOil,
-  onSelectEraser,
-  onSelectEyedropper,
-  onTogglePressure,
-  onToggleGrid,
-  onToggleFlipH,
-  onToggleDrawingFlipH,
-  onRotateDrawingLeft,
-  onRotateDrawingRight,
-  onResetDrawingRotation,
-  onToggleGrayscale,
-  onToggleLayout,
-  onToggleReferencePane,
-  onToggleFocusMode,
-  onToggleLayerPanel,
-  onToggleTimer,
-  onUndo,
-  onRedo,
-  onAdjustBrushSize,
-  onZoomIn,
-  onZoomOut,
-  onZoomReset,
-}: ShortcutHandlers) {
+export function useShortcuts(handlers: ShortcutHandlers) {
+  const { disabled = false } = handlers;
   const shortcuts = useShortcutConfig();
   const pendingStandaloneAltRef = useRef(false);
 
+  // 最新ハンドラ・履歴可否をRef保持し、連続Undo/Redo中の再レンダーでタイマーが途切れないようにする
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  const repeatDelayTimerRef = useRef<number | null>(null);
+  const repeatIntervalTimerRef = useRef<number | null>(null);
+  const activeRepeatRef = useRef<ActiveHistoryRepeat | null>(null);
+
   useEffect(() => {
+    const stopHistoryRepeat = () => {
+      if (repeatDelayTimerRef.current !== null) {
+        window.clearTimeout(repeatDelayTimerRef.current);
+        repeatDelayTimerRef.current = null;
+      }
+      if (repeatIntervalTimerRef.current !== null) {
+        window.clearInterval(repeatIntervalTimerRef.current);
+        repeatIntervalTimerRef.current = null;
+      }
+      activeRepeatRef.current = null;
+    };
+
     if (disabled) {
       pendingStandaloneAltRef.current = false;
+      stopHistoryRepeat();
       return;
     }
 
+    const canRunHistoryAction = (actionId: 'undo' | 'redo'): boolean => {
+      const h = handlersRef.current;
+      return actionId === 'undo' ? h.canUndo !== false : h.canRedo !== false;
+    };
+
+    const runHistoryAction = (actionId: 'undo' | 'redo') => {
+      const h = handlersRef.current;
+      if (actionId === 'undo') {
+        h.onUndo();
+      } else {
+        h.onRedo();
+      }
+    };
+
+    const startHistoryRepeat = (
+      actionId: 'undo' | 'redo',
+      e: KeyboardEvent
+    ) => {
+      stopHistoryRepeat();
+      runHistoryAction(actionId);
+
+      // 既にこれ以上戻せない／やり直せない場合はリピート待機を開始しない
+      if (!canRunHistoryAction(actionId)) return;
+
+      activeRepeatRef.current = {
+        actionId,
+        code: e.code,
+        key: e.key.toLowerCase(),
+        hasMeta: e.metaKey,
+        hasCtrl: e.ctrlKey,
+        hasShift: e.shiftKey,
+        hasAlt: e.altKey,
+      };
+
+      repeatDelayTimerRef.current = window.setTimeout(() => {
+        repeatDelayTimerRef.current = null;
+        if (
+          !activeRepeatRef.current ||
+          !canRunHistoryAction(activeRepeatRef.current.actionId)
+        ) {
+          stopHistoryRepeat();
+          return;
+        }
+        runHistoryAction(activeRepeatRef.current.actionId);
+
+        repeatIntervalTimerRef.current = window.setInterval(() => {
+          const current = activeRepeatRef.current;
+          if (!current || !canRunHistoryAction(current.actionId)) {
+            stopHistoryRepeat();
+            return;
+          }
+          runHistoryAction(current.actionId);
+        }, HISTORY_REPEAT_INTERVAL_MS);
+      }, HISTORY_REPEAT_INITIAL_DELAY_MS);
+    };
+
     const executeAction = (actionId: ShortcutActionId, e: KeyboardEvent) => {
+      const h = handlersRef.current;
       switch (actionId) {
         case 'selectPen':
           e.preventDefault();
-          onSelectPen();
+          h.onSelectPen();
           break;
         case 'selectWatercolor':
           e.preventDefault();
-          onSelectWatercolor();
+          h.onSelectWatercolor();
           break;
         case 'selectOil':
           e.preventDefault();
-          onSelectOil();
+          h.onSelectOil();
           break;
         case 'selectEraser':
           e.preventDefault();
-          onSelectEraser();
+          h.onSelectEraser();
           break;
         case 'selectEyedropper':
           e.preventDefault();
           if (!e.repeat) {
-            onSelectEyedropper();
+            h.onSelectEyedropper();
           }
           break;
         case 'brushSizeDown':
-          if (onAdjustBrushSize) {
+          if (h.onAdjustBrushSize) {
             e.preventDefault();
-            onAdjustBrushSize(-2);
+            h.onAdjustBrushSize(-2);
           }
           break;
         case 'brushSizeUp':
-          if (onAdjustBrushSize) {
+          if (h.onAdjustBrushSize) {
             e.preventDefault();
-            onAdjustBrushSize(2);
+            h.onAdjustBrushSize(2);
           }
           break;
         case 'togglePressure':
-          if (onTogglePressure) {
+          if (h.onTogglePressure) {
             e.preventDefault();
-            onTogglePressure();
+            h.onTogglePressure();
           }
           break;
         case 'toggleGrid':
           e.preventDefault();
-          onToggleGrid();
+          h.onToggleGrid();
           break;
         case 'toggleFlipH':
           e.preventDefault();
-          onToggleFlipH();
+          h.onToggleFlipH();
           break;
         case 'toggleDrawingFlipH':
-          if (onToggleDrawingFlipH) {
+          if (h.onToggleDrawingFlipH) {
             e.preventDefault();
-            onToggleDrawingFlipH();
+            h.onToggleDrawingFlipH();
           }
           break;
         case 'rotateDrawingLeft':
-          if (onRotateDrawingLeft) {
+          if (h.onRotateDrawingLeft) {
             e.preventDefault();
-            onRotateDrawingLeft();
+            h.onRotateDrawingLeft();
           }
           break;
         case 'rotateDrawingRight':
-          if (onRotateDrawingRight) {
+          if (h.onRotateDrawingRight) {
             e.preventDefault();
-            onRotateDrawingRight();
+            h.onRotateDrawingRight();
           }
           break;
         case 'resetDrawingRotation':
-          if (onResetDrawingRotation) {
+          if (h.onResetDrawingRotation) {
             e.preventDefault();
-            onResetDrawingRotation();
+            h.onResetDrawingRotation();
           }
           break;
         case 'toggleGrayscale':
           e.preventDefault();
-          onToggleGrayscale();
+          h.onToggleGrayscale();
           break;
         case 'toggleLayout':
-          if (onToggleLayout) {
+          if (h.onToggleLayout) {
             e.preventDefault();
-            onToggleLayout();
+            h.onToggleLayout();
           }
           break;
         case 'toggleReferencePane':
-          if (onToggleReferencePane) {
+          if (h.onToggleReferencePane) {
             e.preventDefault();
-            onToggleReferencePane();
+            h.onToggleReferencePane();
           }
           break;
         case 'zoomOut':
-          if (onZoomOut) {
+          if (h.onZoomOut) {
             e.preventDefault();
-            onZoomOut();
+            h.onZoomOut();
           }
           break;
         case 'zoomIn':
-          if (onZoomIn) {
+          if (h.onZoomIn) {
             e.preventDefault();
-            onZoomIn();
+            h.onZoomIn();
           }
           break;
         case 'zoomReset':
-          if (onZoomReset) {
+          if (h.onZoomReset) {
             e.preventDefault();
-            onZoomReset();
+            h.onZoomReset();
           }
           break;
         case 'undo':
-          e.preventDefault();
-          onUndo();
-          break;
         case 'redo':
           e.preventDefault();
-          onRedo();
+          if (e.type === 'keyup') {
+            runHistoryAction(actionId);
+            break;
+          }
+          // OS側の不均一な keydown repeat を無視し、アプリ制御タイマーで均一に連続実行
+          if (e.repeat) {
+            return;
+          }
+          startHistoryRepeat(actionId, e);
           break;
         case 'toggleFocusMode':
           e.preventDefault();
-          onToggleFocusMode();
+          h.onToggleFocusMode();
           break;
         case 'toggleLayerPanel':
-          if (onToggleLayerPanel) {
+          if (h.onToggleLayerPanel) {
             e.preventDefault();
-            onToggleLayerPanel();
+            h.onToggleLayerPanel();
           }
           break;
         case 'toggleTimer':
-          if (onToggleTimer) {
+          if (h.onToggleTimer) {
             e.preventDefault();
-            onToggleTimer();
+            h.onToggleTimer();
           }
           break;
       }
@@ -257,6 +331,7 @@ export function useShortcuts({
       // 入力フィールド操作中はすべてのショートカットを無効化
       if (isEditableElement(e.target)) {
         pendingStandaloneAltRef.current = false;
+        stopHistoryRepeat();
         return;
       }
 
@@ -280,15 +355,51 @@ export function useShortcuts({
       pendingStandaloneAltRef.current = false;
 
       const pressed = eventToShortcutBinding(e);
-      if (!pressed) return;
+      if (!pressed) {
+        if (!e.repeat && activeRepeatRef.current) {
+          stopHistoryRepeat();
+        }
+        return;
+      }
 
       const actionId = resolveMatchedAction(pressed, shortcuts);
-      if (!actionId) return;
+      if (!actionId) {
+        if (!e.repeat && activeRepeatRef.current) {
+          stopHistoryRepeat();
+        }
+        return;
+      }
+
+      // Undo/Redo 以外のキーが押されたら連続リピートを即停止
+      if (
+        actionId !== 'undo' &&
+        actionId !== 'redo' &&
+        activeRepeatRef.current
+      ) {
+        stopHistoryRepeat();
+      }
 
       executeAction(actionId, e);
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      const active = activeRepeatRef.current;
+      if (active) {
+        const releasedKey = e.key.toLowerCase();
+        const isMainKeyReleased =
+          e.code === active.code || releasedKey === active.key;
+        // macOS では Meta(Cmd) を先に離すと文字キーの keyup が発火しないため修飾キー解放でも即停止
+        const isModifierReleased =
+          (active.hasMeta && e.key === 'Meta') ||
+          (active.hasCtrl && e.key === 'Control') ||
+          (active.hasShift && e.key === 'Shift') ||
+          (active.hasAlt && (e.key === 'Alt' || e.key === 'AltGraph'));
+
+        if (isMainKeyReleased || isModifierReleased) {
+          stopHistoryRepeat();
+        }
+      }
+
       if (!pendingStandaloneAltRef.current || !isAltModifierEvent(e)) return;
       pendingStandaloneAltRef.current = false;
       if (isEditableElement(e.target)) return;
@@ -298,46 +409,29 @@ export function useShortcuts({
       executeAction(altAction, e);
     };
 
-    const cancelPendingAlt = () => {
+    const handleCancelAll = () => {
       pendingStandaloneAltRef.current = false;
+      stopHistoryRepeat();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleCancelAll();
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', cancelPendingAlt);
-    window.addEventListener('pointerdown', cancelPendingAlt);
+    window.addEventListener('blur', handleCancelAll);
+    window.addEventListener('pointerdown', handleCancelAll);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      stopHistoryRepeat();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', cancelPendingAlt);
-      window.removeEventListener('pointerdown', cancelPendingAlt);
+      window.removeEventListener('blur', handleCancelAll);
+      window.removeEventListener('pointerdown', handleCancelAll);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [
-    disabled,
-    shortcuts,
-    onAdjustBrushSize,
-    onRedo,
-    onResetDrawingRotation,
-    onRotateDrawingLeft,
-    onRotateDrawingRight,
-    onSelectEraser,
-    onSelectEyedropper,
-    onSelectOil,
-    onSelectPen,
-    onSelectWatercolor,
-    onToggleDrawingFlipH,
-    onToggleFlipH,
-    onToggleFocusMode,
-    onToggleGrayscale,
-    onToggleGrid,
-    onToggleLayerPanel,
-    onToggleLayout,
-    onTogglePressure,
-    onToggleReferencePane,
-    onToggleTimer,
-    onUndo,
-    onZoomIn,
-    onZoomOut,
-    onZoomReset,
-  ]);
+  }, [disabled, shortcuts]);
 }

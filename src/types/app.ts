@@ -18,24 +18,34 @@ export interface ReferenceImage {
 }
 
 export interface ToolBrushPreset {
-  size: number;              // px単位 (1〜100)
-  opacity: number;           // 不透明度・濃さ (0.05〜1.0)
-  mix?: number;              // 油彩の混色率 (0.0〜1.0)
-  watercolorEdge?: boolean;  // 水彩境界のにじみ表現 ON/OFF
-  oilDryBrush?: boolean;     // 油彩のかすれ（絵の具の消費） ON/OFF
-  oilCanvasTexture?: boolean; // 油彩のキャンバス布目テクスチャ ON/OFF
+  size: number;                  // px単位 (1〜100)
+  opacity: number;               // 不透明度・濃さ (0.05〜1.0)
+  stabilizer: number;            // 手ぶれ補正 (0〜10)
+  pressureMinSize: number;       // 筆圧最小太さ比率 (0.05〜0.80)
+  pressureSizeEnabled: boolean;  // 筆圧→太さ連動 ON/OFF
+  pressureOpacityEnabled: boolean; // 筆圧→濃さ連動 ON/OFF
+  mix?: number;                  // 油彩の混色率 (0.0〜1.0)
+  watercolorEdge?: boolean;      // 水彩境界のにじみ表現 ON/OFF
+  oilDryBrush?: boolean;         // 油彩のかすれ（絵の具の消費） ON/OFF
+  oilCanvasTexture?: boolean;    // 油彩のキャンバス布目テクスチャ ON/OFF
 }
 
 export interface BrushConfig {
   tool: ToolType;
-  color: string;              // HEX形式 (例: '#141414')
-  size: number;               // px単位 (1〜100)
-  opacity: number;            // 不透明度・濃さ (0.05〜1.0)
-  mix: number;                // 油彩の混色率 (0.0〜1.0)
-  watercolorEdge: boolean;    // 水彩境界 ON/OFF
-  oilDryBrush: boolean;       // 油彩のかすれ ON/OFF
-  oilCanvasTexture: boolean;  // 油彩のキャンバス布目 ON/OFF
-  pressureEnabled: boolean;   // スタイラス筆圧連動 ON/OFF
+  color: string;                   // HEX形式 (例: '#141414')
+  size: number;                    // px単位 (1〜100)
+  opacity: number;                 // 不透明度・濃さ (0.05〜1.0)
+  stabilizer: number;              // 手ぶれ補正 (0〜10・ツール別記憶)
+  mix: number;                     // 油彩の混色率 (0.0〜1.0)
+  watercolorEdge: boolean;         // 水彩境界 ON/OFF
+  oilDryBrush: boolean;            // 油彩のかすれ ON/OFF
+  oilCanvasTexture: boolean;       // 油彩のキャンバス布目 ON/OFF
+  pressureEnabled: boolean;        // スタイラス筆圧連動 ON/OFF
+  pressureCurve: number;           // 全ツール共通 筆圧カーブ (-1.0:柔らかめ 〜 0:標準 〜 +1.0:硬め)
+  pressureMinSize: number;         // ツール別 最小太さ比率 (0.05〜0.80)
+  pressureSizeEnabled: boolean;    // ツール別 筆圧→太さ連動
+  pressureOpacityEnabled: boolean; // ツール別 筆圧→濃さ連動
+  eraserPressureEnabled: boolean;  // 消しゴムへの筆圧連動 ON/OFF
 }
 
 export interface LayerMeta {
@@ -115,7 +125,9 @@ export type HistoryEntry = StrokeHistoryEntry | MergeDownHistoryEntry;
 export interface CanvasRefs {
   // key: LayerMeta.id, value: 各レイヤーのCanvas要素
   layerCanvases: Map<string, HTMLCanvasElement>;
-  // Undo / Redo スタック（上限25件）
+  // 直近のレイヤーImageDataキャッシュ（pointerdown時の同期getImageDataを回避）
+  layerSnapshots: Map<string, ImageData>;
+  // Undo / Redo スタック
   undoStack: HistoryEntry[];
   redoStack: HistoryEntry[];
 }

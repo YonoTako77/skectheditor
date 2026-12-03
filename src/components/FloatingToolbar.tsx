@@ -37,10 +37,24 @@ import {
   GridStyle,
   ViewConfig,
 } from '../types/app';
-import { isDrawingTool, isPaintTool } from '../utils/brushEngine';
+import {
+  isDrawingTool,
+  isPaintTool,
+  MAX_STABILIZER,
+  MIN_STABILIZER,
+  STABILIZER_PRESETS,
+} from '../utils/brushEngine';
 import { getExportDimensions } from '../utils/canvasUtils';
+import { PressurePopoverContent } from './PressurePopoverContent';
 import { PWAInstallButton } from './PWAInstallButton';
 import { StudyTimerPopover, StudyTimerTrigger } from './StudyTimer';
+import {
+  clampHistoryLimit,
+  HISTORY_STEP_PRESETS,
+  MAX_HISTORY_STEPS_LIMIT,
+  MIN_HISTORY_STEPS,
+} from '../hooks/useHistory';
+import { useHoldRepeat } from '../hooks/useHoldRepeat';
 import { useShortcutConfig } from '../hooks/useShortcutConfig';
 import {
   formatShortcutBinding,
@@ -86,11 +100,15 @@ interface FloatingToolbarProps {
   view: ViewConfig;
   canUndo: boolean;
   canRedo: boolean;
+  undoCount: number;
+  redoCount: number;
+  historyLimit: number;
   layerCount: number;
   isLayerPanelOpen: boolean;
   onChangeBrush: (patch: Partial<BrushConfig>) => void;
   onSelectColor: (hex: string) => void;
   onResetBrushPreset: () => void;
+  onResetPressureSettings: () => void;
   onChangeGrid: (patch: Partial<GridConfig>) => void;
   onChangeGridStyle: (
     target: 'referenceStyle' | 'drawingStyle',
@@ -105,6 +123,7 @@ interface FloatingToolbarProps {
   onToggleLayerPanel: () => void;
   onUndo: () => void;
   onRedo: () => void;
+  onChangeHistoryLimit: (limit: number) => void;
   onExportPng: (mode: ExportMode) => void;
   onOpenCanvasSize: () => void;
   onRequestResetWorkspace: () => void;
@@ -119,11 +138,15 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   view,
   canUndo,
   canRedo,
+  undoCount,
+  redoCount,
+  historyLimit,
   layerCount,
   isLayerPanelOpen,
   onChangeBrush,
   onSelectColor,
   onResetBrushPreset,
+  onResetPressureSettings,
   onChangeGrid,
   onChangeGridStyle,
   onToggleLayout,
@@ -135,6 +158,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   onToggleLayerPanel,
   onUndo,
   onRedo,
+  onChangeHistoryLimit,
   onExportPng,
   onOpenCanvasSize,
   onRequestResetWorkspace,
@@ -143,15 +167,24 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const shortcuts = useShortcutConfig();
   const [showColorPalette, setShowColorPalette] = useState(false);
   const [showBrushSettings, setShowBrushSettings] = useState(false);
+  const [showPressureSettings, setShowPressureSettings] = useState(false);
+  const [showHistorySettings, setShowHistorySettings] = useState(false);
   const [showGridSettings, setShowGridSettings] = useState(false);
   const [showZoomSettings, setShowZoomSettings] = useState(false);
   const [showTimerSettings, setShowTimerSettings] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [historyLimitDraft, setHistoryLimitDraft] = useState(
+    String(historyLimit)
+  );
   const colorPopoverRef = useRef<HTMLDivElement | null>(null);
   const colorTriggerRef = useRef<HTMLButtonElement | null>(null);
   const brushPopoverRef = useRef<HTMLDivElement | null>(null);
   const brushTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobileBrushTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const pressurePopoverRef = useRef<HTMLDivElement | null>(null);
+  const pressureTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const historyPopoverRef = useRef<HTMLDivElement | null>(null);
+  const historyTriggerRef = useRef<HTMLButtonElement | null>(null);
   const gridPopoverRef = useRef<HTMLDivElement | null>(null);
   const gridTriggerRef = useRef<HTMLButtonElement | null>(null);
   const zoomPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -160,6 +193,9 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const timerTriggerRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const undoHoldProps = useHoldRepeat({ action: onUndo, disabled: !canUndo });
+  const redoHoldProps = useHoldRepeat({ action: onRedo, disabled: !canRedo });
 
   const isActivePaintTool = isPaintTool(brush.tool);
   const isActiveDrawingTool = isDrawingTool(brush.tool);
@@ -173,11 +209,44 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const closeAllPopovers = () => {
     setShowColorPalette(false);
     setShowBrushSettings(false);
+    setShowPressureSettings(false);
+    setShowHistorySettings(false);
     setShowGridSettings(false);
     setShowZoomSettings(false);
     setShowTimerSettings(false);
     setShowExportMenu(false);
   };
+
+  useEffect(() => {
+    setHistoryLimitDraft(String(historyLimit));
+  }, [historyLimit]);
+
+  useEffect(() => {
+    if (!showHistorySettings) return;
+    const handleOutsideClick = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        historyPopoverRef.current &&
+        !historyPopoverRef.current.contains(target) &&
+        historyTriggerRef.current &&
+        !historyTriggerRef.current.contains(target)
+      ) {
+        setShowHistorySettings(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowHistorySettings(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showHistorySettings]);
 
   useEffect(() => {
     if (!showColorPalette) return;
@@ -220,6 +289,33 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
       setShowBrushSettings(false);
     }
   }, [isActiveDrawingTool, showBrushSettings]);
+
+  useEffect(() => {
+    if (!showPressureSettings) return;
+    const handleOutsideClick = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (
+        pressurePopoverRef.current &&
+        !pressurePopoverRef.current.contains(target) &&
+        pressureTriggerRef.current &&
+        !pressureTriggerRef.current.contains(target)
+      ) {
+        setShowPressureSettings(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowPressureSettings(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showPressureSettings]);
 
   useEffect(() => {
     if (!showGridSettings) return;
@@ -556,22 +652,24 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           <button
             ref={brushTriggerRef}
             type="button"
-            disabled={!isActivePaintTool}
+            disabled={!isActiveDrawingTool}
             onClick={() => {
               const next = !showBrushSettings;
               closeAllPopovers();
               setShowBrushSettings(next);
             }}
             title={
-              isActivePaintTool
+              isActiveDrawingTool
                 ? brush.tool === 'oil'
-                  ? `ブラシ詳細設定（濃さ ${brushOpacityPercent}% / 混色 ${brushMixPercent}%）`
+                  ? `ブラシ詳細設定（濃さ ${brushOpacityPercent}% / 混色 ${brushMixPercent}% / 手ぶれ補正 ${brush.stabilizer}）`
                   : brush.tool === 'watercolor'
-                  ? `ブラシ詳細設定（濃さ ${brushOpacityPercent}% / 水彩境界 ${
-                      brush.watercolorEdge ? 'ON' : 'OFF'
-                    }）`
-                  : `ブラシ詳細設定（濃さ ${brushOpacityPercent}%）`
-                : '描画ツール（ペン・水彩・油彩）選択時に濃さ・質感を調整できます'
+                    ? `ブラシ詳細設定（濃さ ${brushOpacityPercent}% / 水彩境界 ${
+                        brush.watercolorEdge ? 'ON' : 'OFF'
+                      } / 手ぶれ補正 ${brush.stabilizer}）`
+                    : brush.tool === 'eraser'
+                      ? `消しゴム詳細設定（手ぶれ補正 ${brush.stabilizer}）`
+                      : `ペン詳細設定（濃さ ${brushOpacityPercent}% / 手ぶれ補正 ${brush.stabilizer}）`
+                : '描画ツール・消しゴム選択時に濃さ・手ぶれ補正・質感を調整できます'
             }
             aria-label="ブラシ詳細設定"
             aria-expanded={showBrushSettings}
@@ -583,32 +681,60 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span className="font-mono-num text-[11px]">
-              {brushOpacityPercent}%
+              {isActivePaintTool
+                ? `${brushOpacityPercent}%`
+                : `補正${brush.stabilizer}`}
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              onChangeBrush({ pressureEnabled: !brush.pressureEnabled })
-            }
-            title={formatTooltipWithShortcut(
-              brush.pressureEnabled
-                ? '筆圧連動: ON（スタイラスペンでペン・水彩・油彩の太さと濃さに適用）'
-                : '筆圧連動: OFF（固定サイズ・濃さで描画）',
-              shortcuts.togglePressure
-            )}
-            aria-label="筆圧連動切替"
-            aria-pressed={brush.pressureEnabled}
-            className={`hidden h-9 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors sm:flex xl:h-8.5 whitespace-nowrap ${
-              brush.pressureEnabled
-                ? 'bg-[#4f8ef7]/20 text-[#7db2ff] ring-1 ring-[#4f8ef7]/40'
-                : 'text-[#b4b4b8] hover:bg-white/[0.08] hover:text-white'
-            }`}
+          {/* 筆圧トレイ（[筆圧 | ⚙]） */}
+          <div
+            className="hidden shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06] sm:flex"
+            role="group"
+            aria-label="筆圧設定"
           >
-            <Gauge className="h-3.5 w-3.5" />
-            <span className="hidden 2xl:inline">筆圧</span>
-          </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeBrush({ pressureEnabled: !brush.pressureEnabled })
+              }
+              title={formatTooltipWithShortcut(
+                brush.pressureEnabled
+                  ? '筆圧連動: ON（クリックでOFF）'
+                  : '筆圧連動: OFF（クリックでON）',
+                shortcuts.togglePressure
+              )}
+              aria-label="筆圧連動切替"
+              aria-pressed={brush.pressureEnabled}
+              className={`flex h-8 items-center gap-1 rounded-[5px] px-2 text-xs font-medium transition-colors xl:h-7.5 whitespace-nowrap ${
+                brush.pressureEnabled
+                  ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+                  : 'text-[#b4b4b8] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">筆圧</span>
+            </button>
+            <button
+              ref={pressureTriggerRef}
+              type="button"
+              onClick={() => {
+                const next = !showPressureSettings;
+                closeAllPopovers();
+                setShowPressureSettings(next);
+              }}
+              title="筆圧カーブ・最小太さ・影響先を調整"
+              aria-label="筆圧詳細設定"
+              aria-expanded={showPressureSettings}
+              className={`flex h-8 w-6 items-center justify-center rounded-[5px] transition-colors xl:h-7.5 ${
+                showPressureSettings
+                  ? 'bg-white/14 text-white'
+                  : 'text-[#8e8e93] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+            </button>
+          </div>
         </div>
 
         <div
@@ -616,7 +742,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           aria-hidden="true"
         />
 
-        {/* 履歴（Undo / Redo） */}
+        {/* 履歴（Undo / Redo / 上限設定） */}
         <div
           className="ml-auto flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 ring-white/[0.06] sm:ml-0"
           role="group"
@@ -624,9 +750,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         >
           <button
             type="button"
-            onClick={onUndo}
+            {...undoHoldProps}
             disabled={!canUndo}
-            title={formatTooltipWithShortcut('元に戻す', shortcuts.undo)}
+            title={formatTooltipWithShortcut(
+              '元に戻す（長押しで連続）',
+              shortcuts.undo
+            )}
             aria-label="元に戻す"
             className="flex h-7 w-7 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
@@ -634,13 +763,35 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={onRedo}
+            {...redoHoldProps}
             disabled={!canRedo}
-            title={formatTooltipWithShortcut('やり直す', shortcuts.redo)}
+            title={formatTooltipWithShortcut(
+              'やり直す（長押しで連続）',
+              shortcuts.redo
+            )}
             aria-label="やり直す"
             className="flex h-7 w-7 items-center justify-center rounded-md text-[#d4d4d8] transition-colors hover:bg-white/[0.08] hover:text-white sm:h-8 sm:w-8 xl:h-7.5 xl:w-7.5 disabled:cursor-not-allowed disabled:opacity-30"
           >
             <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            ref={historyTriggerRef}
+            type="button"
+            onClick={() => {
+              const next = !showHistorySettings;
+              closeAllPopovers();
+              setShowHistorySettings(next);
+            }}
+            title={`履歴上限設定（現在 ${undoCount} / 最大 ${historyLimit} 回）`}
+            aria-label="履歴上限設定"
+            aria-expanded={showHistorySettings}
+            className={`flex h-7 w-6 items-center justify-center rounded-[5px] transition-colors sm:h-8 sm:w-6 xl:h-7.5 ${
+              showHistorySettings
+                ? 'bg-white/14 text-white'
+                : 'text-[#8e8e93] hover:bg-white/[0.06] hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3" />
           </button>
         </div>
       </div>
@@ -1169,40 +1320,56 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
             </div>
           )}
 
-          {/* 狭幅用（< sm）：筆圧連動スイッチ */}
-          {isActivePaintTool && (
-            <div className="mt-3.5 border-t border-white/[0.08] pt-3 sm:hidden">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-medium text-[#d4d4d8]">
-                    筆圧連動
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[#8e8e93]">
-                    スタイラス筆圧で太さと濃さを反映
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={brush.pressureEnabled}
-                  onClick={() =>
-                    onChangeBrush({ pressureEnabled: !brush.pressureEnabled })
-                  }
-                  className={`flex h-7 w-12 shrink-0 items-center rounded-md border px-1 transition-colors ${
-                    brush.pressureEnabled
-                      ? 'justify-end border-[#4f8ef7]/60 bg-[#4f8ef7]/25'
-                      : 'justify-start border-white/12 bg-[#1b1b1d]'
-                  }`}
-                >
-                  <span
-                    className={`h-5 w-5 rounded-[4px] transition-colors ${
-                      brush.pressureEnabled ? 'bg-[#4f8ef7]' : 'bg-[#6e6e73]'
-                    }`}
-                  />
-                </button>
-              </div>
+          {/* 手ぶれ補正（0〜10）：全描画ツール＋消しゴム */}
+          <div className="mt-3.5 border-t border-white/[0.08] pt-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-[#d4d4d8]">手ぶれ補正</span>
+              <span className="font-mono-num text-[11px] text-[#c4c4c8]">
+                {brush.stabilizer === 0 ? 'OFF (0)' : `レベル ${brush.stabilizer}`}
+              </span>
             </div>
-          )}
+            <input
+              type="range"
+              min={MIN_STABILIZER}
+              max={MAX_STABILIZER}
+              step={1}
+              value={brush.stabilizer}
+              onChange={(e) =>
+                onChangeBrush({ stabilizer: Number(e.target.value) })
+              }
+              aria-label="手ぶれ補正レベル"
+              className="studio-slider mt-2 w-full"
+            />
+            <div className="mt-2 grid grid-cols-4 gap-1.5">
+              {STABILIZER_PRESETS.map((level) => {
+                const active = brush.stabilizer === level;
+                return (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => onChangeBrush({ stabilizer: level })}
+                    className={`font-mono-num rounded-md py-1 text-[11px] transition-colors ${
+                      active
+                        ? 'bg-[#4f8ef7] text-white'
+                        : 'bg-[#1b1b1d] text-[#c4c4c8] hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    {level === 0 ? 'OFF' : level}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 狭幅用（< sm）：筆圧詳細設定（上部バー非表示時のフォールバック） */}
+          <div className="mt-3.5 border-t border-white/[0.08] pt-3 sm:hidden">
+            <PressurePopoverContent
+              brush={brush}
+              onChangeBrush={onChangeBrush}
+              onResetPressure={onResetPressureSettings}
+              compact
+            />
+          </div>
 
           {/* 水彩専用：水彩境界（エッジのにじみ） */}
           {brush.tool === 'watercolor' && (
@@ -1353,8 +1520,24 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           )}
 
           <div className="mt-3 border-t border-white/[0.08] pt-2.5 text-[11px] text-[#8e8e93]">
-            太さ・濃さはツールごとに自動記憶されます
+            太さ・濃さ・手ぶれ補正はツールごとに自動記憶されます
           </div>
+        </div>
+      )}
+
+      {/* 筆圧詳細設定ポップオーバー */}
+      {showPressureSettings && (
+        <div
+          ref={pressurePopoverRef}
+          role="dialog"
+          aria-label="筆圧詳細設定"
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-76 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-4 shadow-2xl sm:left-44 sm:translate-x-0"
+        >
+          <PressurePopoverContent
+            brush={brush}
+            onChangeBrush={onChangeBrush}
+            onResetPressure={onResetPressureSettings}
+          />
         </div>
       )}
 
@@ -1757,6 +1940,111 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* 履歴上限設定ポップオーバー */}
+      {showHistorySettings && (
+        <div
+          ref={historyPopoverRef}
+          className="studio-scroll toolbar-popover-bounds absolute top-full left-1/2 z-50 mt-1.5 w-64 -translate-x-1/2 overflow-y-auto rounded-xl border border-white/12 bg-[#252527] p-3.5 shadow-2xl sm:left-[260px] sm:translate-x-0 xl:left-[350px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#e5e5e5]">
+              履歴上限（元に戻す）
+            </span>
+            <span className="font-mono-num text-xs font-medium text-[#8ec0ff]">
+              {undoCount} / {historyLimit}
+            </span>
+          </div>
+
+          {redoCount > 0 && (
+            <div className="mt-1 flex items-center justify-between text-[11px] text-[#8e8e93]">
+              <span>やり直し待機</span>
+              <span className="font-mono-num text-[#b4b4b8]">{redoCount} 回</span>
+            </div>
+          )}
+
+          {/* プリセット */}
+          <div className="mt-3 grid grid-cols-4 gap-1.5">
+            {HISTORY_STEP_PRESETS.map((preset) => {
+              const active = historyLimit === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onChangeHistoryLimit(preset)}
+                  className={`font-mono-num rounded-md py-1.5 text-[11px] transition-colors ${
+                    active
+                      ? 'bg-[#4f8ef7] text-white'
+                      : 'bg-[#1b1b1d] text-[#c4c4c8] hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {preset}回
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 任意数値入力（5〜100回） */}
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <span className="text-xs text-[#b4b4b8]">任意回数</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={MIN_HISTORY_STEPS}
+                max={MAX_HISTORY_STEPS_LIMIT}
+                step={1}
+                value={historyLimitDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setHistoryLimitDraft(raw);
+                  const parsed = Number.parseInt(raw, 10);
+                  if (
+                    !Number.isNaN(parsed) &&
+                    parsed >= MIN_HISTORY_STEPS &&
+                    parsed <= MAX_HISTORY_STEPS_LIMIT
+                  ) {
+                    onChangeHistoryLimit(parsed);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Number.parseInt(historyLimitDraft, 10);
+                  const next = Number.isNaN(parsed)
+                    ? historyLimit
+                    : clampHistoryLimit(parsed);
+                  onChangeHistoryLimit(next);
+                  setHistoryLimitDraft(String(next));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const parsed = Number.parseInt(historyLimitDraft, 10);
+                    const next = Number.isNaN(parsed)
+                      ? historyLimit
+                      : clampHistoryLimit(parsed);
+                    onChangeHistoryLimit(next);
+                    setHistoryLimitDraft(String(next));
+                    e.currentTarget.blur();
+                  }
+                }}
+                aria-label="履歴上限回数（5から100回）"
+                className="font-mono-num h-7 w-16 rounded-md border border-white/10 bg-[#1b1b1d] px-2 text-center text-xs text-[#e5e5e5] outline-none focus:border-[#4f8ef7]"
+              />
+              <span className="text-[11px] text-[#8e8e93]">
+                回（{MIN_HISTORY_STEPS}〜{MAX_HISTORY_STEPS_LIMIT}）
+              </span>
+            </div>
+          </div>
+
+          <div
+            className={`mt-3 border-t border-white/[0.08] pt-2.5 text-[11px] leading-relaxed ${
+              historyLimit > 50 ? 'text-amber-300/90' : 'text-[#8e8e93]'
+            }`}
+          >
+            {historyLimit > 50
+              ? '上限を高くするとメモリ消費が増えます（iPad等の端末では動作が重くなる場合があります）。'
+              : '回数が多いほどメモリ消費が増えます。上限を下げると古い履歴から解放されます。'}
+          </div>
         </div>
       )}
 
