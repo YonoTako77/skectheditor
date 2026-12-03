@@ -29,7 +29,7 @@ const TIMER_PRESETS: ReadonlyArray<{ label: string; seconds: number }> = [
 ];
 
 interface StudyTimerTriggerProps {
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  triggerRef: React.RefObject<HTMLDivElement | null>;
   isOpen: boolean;
   onToggle: () => void;
 }
@@ -40,32 +40,84 @@ export const StudyTimerTrigger: React.FC<StudyTimerTriggerProps> = React.memo(
     const shortcuts = useShortcutConfig();
     const formatted = formatTimerDisplay(timer.displaySec);
 
-    const buttonToneClass = timer.isFinished
-      ? 'border-amber-400/60 bg-amber-400/20 text-amber-200'
-      : timer.isWarning
-        ? 'border-amber-400/55 bg-amber-500/18 text-amber-300'
+    const trayRingClass =
+      timer.isFinished || timer.isWarning
+        ? 'ring-amber-400/50'
         : timer.isRunning || isOpen
-          ? 'border-[#4f8ef7]/50 bg-[#4f8ef7]/20 text-[#7db2ff]'
-          : 'border-white/10 bg-[#1b1b1d] text-[#c8c8cc] hover:bg-white/[0.08] hover:text-white';
+          ? 'ring-[#4f8ef7]/45'
+          : 'ring-white/[0.06]';
+
+    const playPauseToneClass = timer.isFinished
+      ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
+      : timer.isWarning
+        ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+        : timer.isRunning
+          ? 'bg-[#4f8ef7]/22 text-[#7db2ff] hover:bg-[#4f8ef7]/32'
+          : 'text-[#c8c8cc] hover:bg-white/[0.08] hover:text-white';
+
+    const settingsToneClass = timer.isFinished
+      ? 'bg-amber-400/18 text-amber-200 hover:bg-amber-400/26'
+      : timer.isWarning
+        ? 'bg-amber-500/16 text-amber-300 hover:bg-amber-500/24'
+        : isOpen
+          ? 'bg-[#4f8ef7]/20 text-[#7db2ff]'
+          : timer.isRunning
+            ? 'text-[#8ec0ff] hover:bg-white/[0.06] hover:text-[#b4d4ff]'
+            : 'text-[#c8c8cc] hover:bg-white/[0.06] hover:text-white';
+
+    const actionLabel = timer.isRunning
+      ? 'タイマーを一時停止'
+      : timer.isFinished
+        ? 'タイマーをもう一度開始'
+        : 'タイマーを開始';
 
     return (
-      <button
+      <div
         ref={triggerRef}
-        type="button"
-        onClick={onToggle}
-        title={formatTooltipWithShortcut(
-          timer.mode === 'countdown'
-            ? `タイマー ${formatted}（カウントダウン）`
-            : `ストップウォッチ ${formatted}`,
-          shortcuts.toggleTimer
-        )}
-        aria-label="タイマー設定"
-        aria-expanded={isOpen}
-        className={`flex h-8 shrink-0 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors sm:h-9 sm:gap-1.5 sm:px-2 xl:h-8.5 whitespace-nowrap ${buttonToneClass}`}
+        role="group"
+        aria-label="練習タイマー"
+        className={`flex shrink-0 items-center gap-0.5 rounded-lg bg-[#1b1b1d] p-0.5 ring-1 transition-colors ${trayRingClass}`}
       >
-        <Timer className="hidden h-3.5 w-3.5 sm:block" />
-        <span className="font-mono-num text-[11px]">{formatted}</span>
-      </button>
+        <button
+          type="button"
+          onClick={
+            timer.isFinished
+              ? studyTimerActions.restartCountdown
+              : studyTimerActions.toggle
+          }
+          title={formatTooltipWithShortcut(actionLabel, shortcuts.toggleTimer)}
+          aria-label={actionLabel}
+          aria-pressed={timer.isRunning}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] transition-colors sm:h-8 sm:w-7 xl:h-7.5 ${playPauseToneClass}`}
+        >
+          {timer.isRunning ? (
+            <Pause className="h-3.5 w-3.5" />
+          ) : (
+            <Play className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        <span
+          className="h-4 w-px shrink-0 bg-white/10"
+          aria-hidden="true"
+        />
+
+        <button
+          type="button"
+          onClick={onToggle}
+          title={
+            timer.mode === 'countdown'
+              ? `タイマー設定を開く（${formatted} / カウントダウン）`
+              : `タイマー設定を開く（${formatted} / ストップウォッチ）`
+          }
+          aria-label="タイマー設定を開く"
+          aria-expanded={isOpen}
+          className={`flex h-7 shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-xs font-medium transition-colors sm:h-8 sm:gap-1.5 sm:px-2 xl:h-7.5 whitespace-nowrap ${settingsToneClass}`}
+        >
+          <Timer className="hidden h-3.5 w-3.5 sm:block" />
+          <span className="font-mono-num text-[11px]">{formatted}</span>
+        </button>
+      </div>
     );
   }
 );

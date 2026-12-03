@@ -157,7 +157,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const zoomPopoverRef = useRef<HTMLDivElement | null>(null);
   const zoomTriggerRef = useRef<HTMLButtonElement | null>(null);
   const timerPopoverRef = useRef<HTMLDivElement | null>(null);
-  const timerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const timerTriggerRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
 
