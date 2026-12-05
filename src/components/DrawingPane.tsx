@@ -26,6 +26,7 @@ import {
 } from '../types/app';
 import { useCanvasDrawing } from '../hooks/useCanvasDrawing';
 import { useShortcutConfig } from '../hooks/useShortcutConfig';
+import { isDrawingTool } from '../utils/brushEngine';
 import { formatTooltipWithShortcut } from '../utils/shortcuts';
 import { GridOverlay } from './GridOverlay';
 
@@ -78,6 +79,8 @@ interface DrawingPaneProps {
   eyedropperSamplerRef?: MutableRefObject<EyedropperSamplerHandle | null>;
   isPanMode: boolean;
   isSpacePanActive: boolean;
+  isStraightLineActive: boolean;
+  straightLineBinding: string | null;
   onStrokeComplete: (entry: HistoryEntry) => void;
   onPickColor: (hex: string, commit: boolean) => void;
   onToggleDrawingFlipH: () => void;
@@ -107,6 +110,8 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   eyedropperSamplerRef,
   isPanMode,
   isSpacePanActive,
+  isStraightLineActive,
+  straightLineBinding,
   onStrokeComplete,
   onPickColor,
   onToggleDrawingFlipH,
@@ -143,6 +148,11 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
   const isZoomedIn = view.zoom > 1;
   const isPanned = view.panX !== 0 || view.panY !== 0;
   const isHandPanReady = isZoomedIn && (isPanMode || isSpacePanActive);
+  const isStraightLineCursorActive =
+    isStraightLineActive &&
+    isDrawingTool(brush.tool) &&
+    !isHandPanReady &&
+    !isViewportPanning;
 
   const handleHiddenLayerDrawAttempt = () => {
     setHiddenNotice(true);
@@ -228,6 +238,8 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
     panX: view.panX,
     panY: view.panY,
     isCursorSuppressed: isHandPanReady || isViewportPanning,
+    isStraightLineActive,
+    straightLineBinding,
     onStrokeComplete,
     onPickColor,
     onHiddenLayerDrawAttempt: handleHiddenLayerDrawAttempt,
@@ -751,11 +763,22 @@ export const DrawingPane: React.FC<DrawingPaneProps> = ({
         aria-hidden="true"
         style={{ opacity: 0 }}
         className={`pointer-events-none absolute top-0 left-0 z-30 rounded-full transition-opacity duration-75 ${
-          brush.tool === 'eraser'
-            ? 'border border-neutral-800/80 bg-white/30 shadow-[0_0_0_1px_rgba(255,255,255,0.85)]'
-            : 'border border-neutral-900/75 shadow-[0_0_0_1px_rgba(255,255,255,0.75)]'
+          isStraightLineCursorActive
+            ? brush.tool === 'eraser'
+              ? 'border border-[#4f8ef7] bg-white/30 shadow-[0_0_0_1px_rgba(255,255,255,0.88)]'
+              : 'border border-[#4f8ef7] shadow-[0_0_0_1px_rgba(255,255,255,0.88)]'
+            : brush.tool === 'eraser'
+              ? 'border border-neutral-800/80 bg-white/30 shadow-[0_0_0_1px_rgba(255,255,255,0.85)]'
+              : 'border border-neutral-900/75 shadow-[0_0_0_1px_rgba(255,255,255,0.75)]'
         }`}
-      />
+      >
+        {isStraightLineCursorActive && (
+          <>
+            <span className="absolute top-1/2 left-1/2 h-px w-2.5 -translate-x-1/2 -translate-y-1/2 bg-[#4f8ef7] shadow-[0_0_1px_rgba(255,255,255,0.9)]" />
+            <span className="absolute top-1/2 left-1/2 h-2.5 w-px -translate-x-1/2 -translate-y-1/2 bg-[#4f8ef7] shadow-[0_0_1px_rgba(255,255,255,0.9)]" />
+          </>
+        )}
+      </div>
 
       {/* スポイト抽出色プレビュー（常に水平表示・ドラッグ中リアルタイム更新） */}
       <div

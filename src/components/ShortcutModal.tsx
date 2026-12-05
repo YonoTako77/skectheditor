@@ -15,6 +15,8 @@ import {
   formatShortcutBinding,
   hasCustomShortcuts,
   isAltModifierEvent,
+  isHoldShortcutAction,
+  isShiftModifierEvent,
   SHORTCUT_CATEGORIES,
   SHORTCUT_DEFINITION_MAP,
   SHORTCUT_DEFINITIONS,
@@ -40,8 +42,10 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
   const shortcuts = useShortcutConfig();
   const [recordingActionId, setRecordingActionId] =
     useState<ShortcutActionId | null>(null);
-  const [pendingAltRecording, setPendingAltRecording] = useState(false);
-  const pendingAltRecordingRef = useRef(false);
+  const [pendingModifierRecording, setPendingModifierRecording] = useState<
+    'alt' | 'shift' | null
+  >(null);
+  const pendingModifierRecordingRef = useRef<'alt' | 'shift' | null>(null);
   const [pendingConflict, setPendingConflict] =
     useState<PendingConflict | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -49,16 +53,16 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
 
   const isCustomized = useMemo(() => hasCustomShortcuts(shortcuts), [shortcuts]);
 
-  const setPendingAlt = (value: boolean) => {
-    pendingAltRecordingRef.current = value;
-    setPendingAltRecording(value);
+  const setPendingModifier = (value: 'alt' | 'shift' | null) => {
+    pendingModifierRecordingRef.current = value;
+    setPendingModifierRecording(value);
   };
 
   // モーダルを閉じたときに一時状態をリセット
   useEffect(() => {
     if (!open) {
       setRecordingActionId(null);
-      setPendingAlt(false);
+      setPendingModifier(null);
       setPendingConflict(null);
       setErrorMessage(null);
       setConfirmResetAll(false);
@@ -73,7 +77,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
       targetActionId: ShortcutActionId,
       binding: string
     ) => {
-      const validation = validateShortcutBinding(binding);
+      const validation = validateShortcutBinding(binding, targetActionId);
       if (!validation.valid) {
         setErrorMessage(validation.reason);
         return;
@@ -106,7 +110,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
         e.stopPropagation();
 
         if (e.key === 'Escape') {
-          setPendingAlt(false);
+          setPendingModifier(null);
           setRecordingActionId(null);
           setErrorMessage(null);
           return;
@@ -119,21 +123,34 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
           !e.metaKey &&
           !e.shiftKey
         ) {
-          setPendingAlt(true);
+          setPendingModifier('alt');
+          setErrorMessage(null);
+          return;
+        }
+
+        // Shift 単体押下はホールド専用ショートカット（直線固定）で単体登録可能にする
+        if (
+          isHoldShortcutAction(recordingActionId) &&
+          isShiftModifierEvent(e) &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey
+        ) {
+          setPendingModifier('shift');
           setErrorMessage(null);
           return;
         }
 
         const binding = eventToShortcutBinding(e);
         if (!binding) {
-          // 他の修飾キー（Shift/Ctrl/Cmd）が併用された場合は Option 単体待ちを解除
-          if (pendingAltRecordingRef.current) {
-            setPendingAlt(false);
+          // 他の修飾キーが併用された場合は単体待ちを解除
+          if (pendingModifierRecordingRef.current) {
+            setPendingModifier(null);
           }
           return;
         }
 
-        setPendingAlt(false);
+        setPendingModifier(null);
         commitRecordedBinding(recordingActionId, binding);
         return;
       }
@@ -151,22 +168,28 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (
-        !recordingActionId ||
-        !pendingAltRecordingRef.current ||
-        !isAltModifierEvent(e)
-      ) {
+      const pendingMod = pendingModifierRecordingRef.current;
+      if (!recordingActionId || !pendingMod) {
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
-      setPendingAlt(false);
-      commitRecordedBinding(recordingActionId, 'alt');
+      if (pendingMod === 'alt' && isAltModifierEvent(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPendingModifier(null);
+        commitRecordedBinding(recordingActionId, 'alt');
+        return;
+      }
+      if (pendingMod === 'shift' && isShiftModifierEvent(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPendingModifier(null);
+        commitRecordedBinding(recordingActionId, 'shift');
+      }
     };
 
     const handleWindowBlur = () => {
-      if (pendingAltRecordingRef.current) {
-        setPendingAlt(false);
+      if (pendingModifierRecordingRef.current) {
+        setPendingModifier(null);
       }
     };
 
@@ -183,7 +206,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
   if (!open) return null;
 
   const handleStartRecording = (actionId: ShortcutActionId) => {
-    setPendingAlt(false);
+    setPendingModifier(null);
     setPendingConflict(null);
     setErrorMessage(null);
     setConfirmResetAll(false);
@@ -247,7 +270,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
                 キーボードショートカット設定
               </h2>
               <p className="mt-0.5 text-[11px] text-[#9e9e9e]">
-                キー欄をクリックして割り当てたいキーを押してください（Option/Alt単体は押して離すと登録・Escでキャンセル）
+                キー欄をクリックして割り当てたいキーを押してください（Option/Alt・直線固定のShift単体は押して離すと登録・Escでキャンセル）
               </p>
             </div>
           </div>
@@ -395,7 +418,7 @@ export const ShortcutModal: React.FC<ShortcutModalProps> = ({
                               }`}
                             >
                               {isRecording
-                                ? pendingAltRecording
+                                ? pendingModifierRecording
                                   ? '離して単体登録…'
                                   : 'キーを入力…'
                                 : formatShortcutBinding(currentBinding)}

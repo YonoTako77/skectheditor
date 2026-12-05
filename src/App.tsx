@@ -348,6 +348,7 @@ export default function App() {
   const [isFocusLayerPanelOpen, setIsFocusLayerPanelOpen] = useState(false);
   const [isPanMode, setIsPanMode] = useState(false);
   const [isSpacePanActive, setIsSpacePanActive] = useState(false);
+  const [isStraightLineHeld, setIsStraightLineHeld] = useState(false);
   const focusLayerPanelRef = useRef<HTMLElement | null>(null);
   const focusLayerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const shortcuts = useShortcutConfig();
@@ -2064,6 +2065,7 @@ export default function App() {
     onUndo: handleUndo,
     onRedo: handleRedo,
     onAdjustBrushSize: handleAdjustBrushSize,
+    onStraightLineHoldChange: setIsStraightLineHeld,
     onZoomIn: handleZoomIn,
     onZoomOut: handleZoomOut,
     onZoomReset: handleZoomReset,
@@ -2163,6 +2165,8 @@ export default function App() {
             eyedropperSamplerRef={drawingEyedropperRef}
             isPanMode={state.view.zoom > 1 && isPanMode}
             isSpacePanActive={state.view.zoom > 1 && isSpacePanActive}
+            isStraightLineActive={isStraightLineHeld && !isAnyModalOpen}
+            straightLineBinding={shortcuts.holdStraightLine}
             onStrokeComplete={handleStrokeComplete}
             onPickColor={handlePickColor}
             onToggleDrawingFlipH={handleToggleDrawingFlipH}

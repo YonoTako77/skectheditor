@@ -58,8 +58,18 @@ interface CachedStageMetrics {
   containerTop: number;
 }
 
+interface StraightLineConstraint {
+  active: boolean;
+  anchor: Point | null;
+  dirX: number;
+  dirY: number;
+  directionLocked: boolean;
+}
+
 const PRESSURE_SMOOTHING = 0.42;
 const DEFAULT_START_PRESSURE = 0.35;
+const STRAIGHT_LINE_SNAP_RAD = Math.PI / 4; // 8方向（0°/45°/90°/135°…）
+const STRAIGHT_LINE_LOCK_CSS_PX = 5;
 
 interface UseCanvasDrawingOptions {
   canvasRefs: MutableRefObject<CanvasRefs>;
@@ -81,6 +91,8 @@ interface UseCanvasDrawingOptions {
   panX?: number;
   panY?: number;
   isCursorSuppressed?: boolean;
+  isStraightLineActive?: boolean;
+  straightLineBinding?: string | null;
   onStrokeComplete: (entry: HistoryEntry) => void;
   onPickColor: (hex: string, commit: boolean) => void;
   onHiddenLayerDrawAttempt?: () => void;
@@ -106,6 +118,8 @@ export function useCanvasDrawing({
   panX = 0,
   panY = 0,
   isCursorSuppressed = false,
+  isStraightLineActive = false,
+  straightLineBinding = null,
   onStrokeComplete,
   onPickColor,
   onHiddenLayerDrawAttempt,
@@ -148,6 +162,17 @@ export function useCanvasDrawing({
   });
   const oilStateRef = useRef<OilStrokeState | null>(null);
   const watercolorStateRef = useRef<WatercolorStrokeState | null>(null);
+  const isStraightLineActiveRef = useRef<boolean>(isStraightLineActive);
+  isStraightLineActiveRef.current = isStraightLineActive;
+  const straightLineBindingRef = useRef<string | null>(straightLineBinding);
+  straightLineBindingRef.current = straightLineBinding;
+  const straightConstraintRef = useRef<StraightLineConstraint>({
+    active: false,
+    anchor: null,
+    dirX: 0,
+    dirY: 0,
+    directionLocked: false,
+  });
 
   const captureStageMetrics = useCallback((): CachedStageMetrics | null => {
     const stage = stageRef.current;
@@ -644,6 +669,107 @@ export function useCanvasDrawing({
     []
   );
 
+  const resetStraightConstraint = useCallback(() => {
+    straightConstraintRef.current = {
+      active: false,
+      anchor: null,
+      dirX: 0,
+      dirY: 0,
+      directionLocked: false,
+    };
+  }, []);
+
+  const resolveStraightLineHeld = useCallback(
+    (ev: {
+      shiftKey: boolean;
+      altKey: boolean;
+      ctrlKey: boolean;
+      metaKey: boolean;
+    }): boolean => {
+      const binding = straightLineBindingRef.current;
+      if (!binding) return false;
+      if (binding === 'shift') {
+        const directShift =
+          ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+        return isStraightLineActiveRef.current || directShift;
+      }
+      if (binding === 'alt') {
+        const directAlt =
+          ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey;
+        return isStraightLineActiveRef.current || directAlt;
+      }
+      return isStraightLineActiveRef.current;
+    },
+    []
+  );
+
+  /**
+   * リアルタイム直線拘束（8方向スナップ・プレビュー線なし）。
+   * 方向確定前の微小移動（約5CSS px未満）は null を返して初動ブレによる曲がりを防ぐ。
+   */
+  const resolveConstrainedPoint = useCallback(
+    (
+      rawPoint: Point,
+      held: boolean,
+      stabilizer: number,
+      metrics: CachedStageMetrics,
+      canvasWidth: number
+    ): Point | null => {
+      const constraint = straightConstraintRef.current;
+
+      if (!held) {
+        if (constraint.active) {
+          resetStraightConstraint();
+          stabilizedPointRef.current = lastPointRef.current ?? rawPoint;
+        }
+        lastRawPointRef.current = rawPoint;
+        return applyStabilizer(rawPoint, stabilizer);
+      }
+
+      if (!constraint.active || !constraint.anchor) {
+        const anchor = lastPointRef.current ?? rawPoint;
+        constraint.active = true;
+        constraint.anchor = anchor;
+        constraint.dirX = 0;
+        constraint.dirY = 0;
+        constraint.directionLocked = false;
+        stabilizedPointRef.current = anchor;
+      }
+
+      const anchor = constraint.anchor;
+      const dx = rawPoint.x - anchor.x;
+      const dy = rawPoint.y - anchor.y;
+
+      if (!constraint.directionLocked) {
+        const displayScale = metrics.cssW / Math.max(1, canvasWidth);
+        const lockThreshold = Math.max(
+          3.5,
+          Math.min(14, STRAIGHT_LINE_LOCK_CSS_PX / Math.max(0.1, displayScale))
+        );
+        if (Math.hypot(dx, dy) < lockThreshold) {
+          return null;
+        }
+        const angle = Math.atan2(dy, dx);
+        const snapped =
+          Math.round(angle / STRAIGHT_LINE_SNAP_RAD) * STRAIGHT_LINE_SNAP_RAD;
+        constraint.dirX = Math.cos(snapped);
+        constraint.dirY = Math.sin(snapped);
+        constraint.directionLocked = true;
+      }
+
+      // 確定した8方向直線へ直交射影（直線固定中は手ぶれ補正遅延をバイパス）
+      const t = dx * constraint.dirX + dy * constraint.dirY;
+      const projected: Point = {
+        x: anchor.x + constraint.dirX * t,
+        y: anchor.y + constraint.dirY * t,
+      };
+      stabilizedPointRef.current = projected;
+      lastRawPointRef.current = projected;
+      return projected;
+    },
+    [applyStabilizer, resetStraightConstraint]
+  );
+
   const releaseCapturedPointer = useCallback(
     (pointerId: number | null) => {
       if (pointerId === null) return;
@@ -731,6 +857,7 @@ export function useCanvasDrawing({
     lastPressureRef.current = 0.5;
     oilStateRef.current = null;
     watercolorStateRef.current = null;
+    resetStraightConstraint();
 
     if (layerId) {
       const canvas = canvasRefs.current.layerCanvases.get(layerId);
@@ -887,6 +1014,7 @@ export function useCanvasDrawing({
     canvasRefs,
     onStrokeComplete,
     releaseCapturedPointer,
+    resetStraightConstraint,
     strokeBufferCanvasRef,
   ]);
 
@@ -1117,6 +1245,17 @@ export function useCanvasDrawing({
       variableFlowStateRef.current = { distanceRemainder: 0 };
       oilStateRef.current = null;
       watercolorStateRef.current = null;
+      if (resolveStraightLineHeld(e)) {
+        straightConstraintRef.current = {
+          active: true,
+          anchor: pt,
+          dirX: 0,
+          dirY: 0,
+          directionLocked: false,
+        };
+      } else {
+        resetStraightConstraint();
+      }
 
       if (activeStrokeUsesBufferRef.current && bufferCanvas && bufferCtx) {
         bufferCtx.clearRect(0, 0, bufferCanvas.width, bufferCanvas.height);
@@ -1198,6 +1337,8 @@ export function useCanvasDrawing({
       isActiveLayerVisible,
       isFlippedH,
       onHiddenLayerDrawAttempt,
+      resetStraightConstraint,
+      resolveStraightLineHeld,
       resolveStrokeDynamics,
       rotationDeg,
       sampleAtClientPoint,
@@ -1260,6 +1401,7 @@ export function useCanvasDrawing({
         lastMidPointRef.current = null;
         stabilizedPointRef.current = null;
         lastRawPointRef.current = null;
+        resetStraightConstraint();
         if (oilStateRef.current) {
           oilStateRef.current.bristlesInitialized = false;
           oilStateRef.current.distanceRemainder = 0;
@@ -1304,8 +1446,14 @@ export function useCanvasDrawing({
         for (const ev of pointsToProcess) {
           const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
           if (!rawPoint) continue;
-          lastRawPointRef.current = rawPoint;
-          const currentPoint = applyStabilizer(rawPoint, stabilizer);
+          const currentPoint = resolveConstrainedPoint(
+            rawPoint,
+            resolveStraightLineHeld(ev),
+            stabilizer,
+            metrics,
+            canvas.width
+          );
+          if (!currentPoint) continue;
 
           const dynamics = resolveStrokeDynamics(
             tool,
@@ -1388,8 +1536,14 @@ export function useCanvasDrawing({
         for (const ev of pointsToProcess) {
           const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
           if (!rawPoint) continue;
-          lastRawPointRef.current = rawPoint;
-          const currentPoint = applyStabilizer(rawPoint, stabilizer);
+          const currentPoint = resolveConstrainedPoint(
+            rawPoint,
+            resolveStraightLineHeld(ev),
+            stabilizer,
+            metrics,
+            canvas.width
+          );
+          if (!currentPoint) continue;
 
           const dynamics = resolveStrokeDynamics(
             tool,
@@ -1479,8 +1633,14 @@ export function useCanvasDrawing({
       for (const ev of pointsToProcess) {
         const rawPoint = getCanvasPoint(ev.clientX, ev.clientY, canvas, metrics);
         if (!rawPoint) continue;
-        lastRawPointRef.current = rawPoint;
-        const currentPoint = applyStabilizer(rawPoint, stabilizer);
+        const currentPoint = resolveConstrainedPoint(
+          rawPoint,
+          resolveStraightLineHeld(ev),
+          stabilizer,
+          metrics,
+          canvas.width
+        );
+        if (!currentPoint) continue;
 
         const dynamics = resolveStrokeDynamics(
           tool,
@@ -1553,13 +1713,15 @@ export function useCanvasDrawing({
       targetCtx.restore();
     },
     [
-      applyStabilizer,
       applyStandardBrushStyle,
       canvasRefs,
       captureStageMetrics,
       finalizeAnyActiveInteraction,
       getCanvasPoint,
       isFlippedH,
+      resetStraightConstraint,
+      resolveConstrainedPoint,
+      resolveStraightLineHeld,
       resolveStrokeDynamics,
       rotationDeg,
       sampleAtClientPoint,

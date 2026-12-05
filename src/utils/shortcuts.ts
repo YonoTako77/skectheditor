@@ -7,6 +7,7 @@ export type ShortcutActionId =
   | 'brushSizeDown'
   | 'brushSizeUp'
   | 'togglePressure'
+  | 'holdStraightLine'
   | 'toggleGrid'
   | 'toggleFlipH'
   | 'toggleDrawingFlipH'
@@ -79,6 +80,12 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     label: '筆圧連動 ON/OFF',
     category: 'brush',
     defaultBinding: null,
+  },
+  {
+    id: 'holdStraightLine',
+    label: '直線固定（押している間）',
+    category: 'brush',
+    defaultBinding: 'shift',
   },
 
   // 観察・表示
@@ -265,6 +272,14 @@ export function isAltModifierEvent(e: KeyboardEvent): boolean {
   return e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight';
 }
 
+export function isShiftModifierEvent(e: KeyboardEvent): boolean {
+  return e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight';
+}
+
+export function isHoldShortcutAction(actionId: ShortcutActionId): boolean {
+  return actionId === 'holdStraightLine';
+}
+
 export function hasAltComboBinding(shortcuts: ShortcutMap): boolean {
   return SHORTCUT_DEFINITIONS.some((def) => {
     const binding = shortcuts[def.id];
@@ -362,8 +377,15 @@ export function eventToShortcutBinding(e: KeyboardEvent): string | null {
 }
 
 export function validateShortcutBinding(
-  binding: string
+  binding: string,
+  actionId?: ShortcutActionId
 ): { valid: true } | { valid: false; reason: string } {
+  if (binding === 'shift' && actionId && !isHoldShortcutAction(actionId)) {
+    return {
+      valid: false,
+      reason: 'Shift単体は「直線固定（押している間）」専用のため、他の操作には割り当てできません。',
+    };
+  }
   const reservedReason = RESERVED_BINDINGS[binding];
   if (reservedReason) {
     return { valid: false, reason: reservedReason };
@@ -453,12 +475,15 @@ export function formatTooltipWithShortcut(
   return `${baseLabel} (${formatShortcutBinding(binding)})`;
 }
 
-function isValidStoredBinding(value: unknown): value is string | null {
+function isValidStoredBinding(
+  value: unknown,
+  actionId?: ShortcutActionId
+): value is string | null {
   if (value === null) return true;
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (trimmed.length === 0 || trimmed.length > 32) return false;
-  return validateShortcutBinding(trimmed).valid;
+  return validateShortcutBinding(trimmed, actionId).valid;
 }
 
 export function loadShortcutMap(): ShortcutMap {
@@ -475,7 +500,7 @@ export function loadShortcutMap(): ShortcutMap {
     for (const def of SHORTCUT_DEFINITIONS) {
       if (Object.prototype.hasOwnProperty.call(parsed, def.id)) {
         const candidate = parsed[def.id];
-        if (isValidStoredBinding(candidate)) {
+        if (isValidStoredBinding(candidate, def.id)) {
           result[def.id] = candidate;
         }
       }

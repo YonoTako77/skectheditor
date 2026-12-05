@@ -8,6 +8,7 @@ import {
   eventToShortcutBinding,
   hasAltComboBinding,
   isAltModifierEvent,
+  isShiftModifierEvent,
   SHORTCUT_DEFINITIONS,
   ShortcutActionId,
   ShortcutMap,
@@ -38,6 +39,7 @@ interface ShortcutHandlers {
   onUndo: () => void;
   onRedo: () => void;
   onAdjustBrushSize?: (delta: number) => void;
+  onStraightLineHoldChange?: (active: boolean) => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
   onZoomReset?: () => void;
@@ -45,6 +47,16 @@ interface ShortcutHandlers {
 
 interface ActiveHistoryRepeat {
   actionId: 'undo' | 'redo';
+  code: string;
+  key: string;
+  hasMeta: boolean;
+  hasCtrl: boolean;
+  hasShift: boolean;
+  hasAlt: boolean;
+}
+
+interface ActiveStraightLineHold {
+  binding: string;
   code: string;
   key: string;
   hasMeta: boolean;
@@ -108,8 +120,35 @@ export function useShortcuts(handlers: ShortcutHandlers) {
   const repeatDelayTimerRef = useRef<number | null>(null);
   const repeatIntervalTimerRef = useRef<number | null>(null);
   const activeRepeatRef = useRef<ActiveHistoryRepeat | null>(null);
+  const activeStraightLineHoldRef = useRef<ActiveStraightLineHold | null>(null);
 
   useEffect(() => {
+    const releaseStraightLineHold = () => {
+      if (activeStraightLineHoldRef.current !== null) {
+        activeStraightLineHoldRef.current = null;
+        handlersRef.current.onStraightLineHoldChange?.(false);
+      }
+    };
+
+    const activateStraightLineHold = (
+      binding: string,
+      e: KeyboardEvent
+    ) => {
+      const wasActive = activeStraightLineHoldRef.current !== null;
+      activeStraightLineHoldRef.current = {
+        binding,
+        code: e.code,
+        key: e.key.toLowerCase(),
+        hasMeta: e.metaKey,
+        hasCtrl: e.ctrlKey,
+        hasShift: e.shiftKey,
+        hasAlt: e.altKey,
+      };
+      if (!wasActive) {
+        handlersRef.current.onStraightLineHoldChange?.(true);
+      }
+    };
+
     const stopHistoryRepeat = () => {
       if (repeatDelayTimerRef.current !== null) {
         window.clearTimeout(repeatDelayTimerRef.current);
@@ -125,6 +164,7 @@ export function useShortcuts(handlers: ShortcutHandlers) {
     if (disabled) {
       pendingStandaloneAltRef.current = false;
       stopHistoryRepeat();
+      releaseStraightLineHold();
       return;
     }
 
@@ -326,12 +366,40 @@ export function useShortcuts(handlers: ShortcutHandlers) {
     };
 
     const altComboExists = hasAltComboBinding(shortcuts);
+    const straightLineBinding = shortcuts.holdStraightLine;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // 入力フィールド操作中はすべてのショートカットを無効化
       if (isEditableElement(e.target)) {
         pendingStandaloneAltRef.current = false;
         stopHistoryRepeat();
+        releaseStraightLineHold();
+        return;
+      }
+
+      // Shift 単体が「直線固定（押している間）」に割り当てられている場合の即時ホールド判定
+      // （Shift+H 等の組み合わせショートカットとも競合しない）
+      if (
+        straightLineBinding === 'shift' &&
+        isShiftModifierEvent(e) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        activateStraightLineHold('shift', e);
+        return;
+      }
+
+      // Option / Alt 単体が「直線固定（押している間）」に割り当てられている場合の即時ホールド判定
+      if (
+        straightLineBinding === 'alt' &&
+        isAltModifierEvent(e) &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey
+      ) {
+        e.preventDefault();
+        activateStraightLineHold('alt', e);
         return;
       }
 
@@ -351,6 +419,14 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
+      // Shift単体ホールド中に Ctrl/Cmd/Alt 併用へ移った場合は一時解除
+      if (
+        activeStraightLineHoldRef.current?.binding === 'shift' &&
+        (e.ctrlKey || e.metaKey || e.altKey)
+      ) {
+        releaseStraightLineHold();
+      }
+
       // 他のキーが押されたため Option 単体待機を解除
       pendingStandaloneAltRef.current = false;
 
@@ -362,8 +438,20 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         return;
       }
 
+      // 通常キー・複合キーが「直線固定（押している間）」に割り当てられている場合のホールド判定
+      if (straightLineBinding && pressed === straightLineBinding) {
+        e.preventDefault();
+        if (activeRepeatRef.current) {
+          stopHistoryRepeat();
+        }
+        if (!e.repeat) {
+          activateStraightLineHold(straightLineBinding, e);
+        }
+        return;
+      }
+
       const actionId = resolveMatchedAction(pressed, shortcuts);
-      if (!actionId) {
+      if (!actionId || actionId === 'holdStraightLine') {
         if (!e.repeat && activeRepeatRef.current) {
           stopHistoryRepeat();
         }
@@ -383,6 +471,32 @@ export function useShortcuts(handlers: ShortcutHandlers) {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      const held = activeStraightLineHoldRef.current;
+      if (held) {
+        if (held.binding === 'shift') {
+          if (isShiftModifierEvent(e) || !e.shiftKey) {
+            releaseStraightLineHold();
+          }
+        } else if (held.binding === 'alt') {
+          if (isAltModifierEvent(e) || !e.altKey) {
+            releaseStraightLineHold();
+          }
+        } else {
+          const releasedKey = e.key.toLowerCase();
+          const isMainKeyReleased =
+            e.code === held.code || releasedKey === held.key;
+          const isModifierReleased =
+            (held.hasMeta && e.key === 'Meta') ||
+            (held.hasCtrl && e.key === 'Control') ||
+            (held.hasShift && isShiftModifierEvent(e)) ||
+            (held.hasAlt && (isAltModifierEvent(e) || e.key === 'AltGraph'));
+
+          if (isMainKeyReleased || isModifierReleased) {
+            releaseStraightLineHold();
+          }
+        }
+      }
+
       const active = activeRepeatRef.current;
       if (active) {
         const releasedKey = e.key.toLowerCase();
@@ -405,13 +519,20 @@ export function useShortcuts(handlers: ShortcutHandlers) {
       if (isEditableElement(e.target)) return;
 
       const altAction = resolveMatchedAction('alt', shortcuts);
-      if (!altAction) return;
+      if (!altAction || altAction === 'holdStraightLine') return;
       executeAction(altAction, e);
+    };
+
+    const handlePointerDownCancel = () => {
+      // 描画クリック時に直線固定ホールドは維持しつつ、Undo/Redo連続とAlt単体待機のみ解除
+      pendingStandaloneAltRef.current = false;
+      stopHistoryRepeat();
     };
 
     const handleCancelAll = () => {
       pendingStandaloneAltRef.current = false;
       stopHistoryRepeat();
+      releaseStraightLineHold();
     };
 
     const handleVisibilityChange = () => {
@@ -423,14 +544,15 @@ export function useShortcuts(handlers: ShortcutHandlers) {
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', handleCancelAll);
-    window.addEventListener('pointerdown', handleCancelAll);
+    window.addEventListener('pointerdown', handlePointerDownCancel);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       stopHistoryRepeat();
+      releaseStraightLineHold();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleCancelAll);
-      window.removeEventListener('pointerdown', handleCancelAll);
+      window.removeEventListener('pointerdown', handlePointerDownCancel);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [disabled, shortcuts]);
